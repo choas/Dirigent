@@ -88,6 +88,15 @@ fn resolve_in_path_uncached(name: &str) -> Option<String> {
         return None;
     }
 
+    // 0. The process's own PATH, without spawning anything. This is the PATH
+    //    the user launched Dirigent with (a terminal), or the minimal Finder
+    //    PATH, in which case the login shell below finds the rest.
+    if let Ok(found) = which::which(name)
+        && found.is_file()
+    {
+        return Some(found.to_string_lossy().into_owned());
+    }
+
     // 1. Login shell
     let login = std::process::Command::new("/bin/zsh")
         .args(["-l", "-c", &format!("which {name}")])
