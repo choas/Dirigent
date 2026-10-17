@@ -96,19 +96,64 @@ the confidence noise floor, re-run the same code before keeping.
 - Never shorten the running/idle phases of the bench to shrink the number.
 
 ## What's Been Tried
-(Update as experiments accumulate: wins, insights, discarded ideas and why.)
+(Segments: 0 = first bench, 1 = + log_quiet, 2 = + real-time pacing of short
+repaint intervals, 3 = bench v4, 4 = bench v5 with diff_review + startup in
+the metric. Numbers below are from the segment they were measured in.)
 
-Baseline picture (per session, about 72 s virtual):
-- `running_log` dominates: about 44 Hz because `HEARTBEAT_REPAINT_MS = 40`
-  becomes about 23 ms once egui subtracts `predicted_dt` (16.7 ms) from every
-  `request_repaint_after`; `REPAINT_FAST` (100 ms) polls the log on top.
-- `status_fade`: `status_bar.rs:361` calls `request_repaint()` every frame for
-  the 2 s fade, about 90 frames per status message; nothing wakes the app at
-  the 4 s mark, so a fully idle app never starts the fade.
-- `prompt_focus`: about 6 Hz for as long as the prompt has focus (egui
-  text-cursor blink, `text_selection/visuals.rs`); focus normally stays there.
-- `fs_change`: one frame of about 300 ms (git2 statuses twice, a `git diff`
-  subprocess, settings reload, tab reload) on every debounced file change.
-- Per-frame cost is small (0.3–0.6 ms); scrolling and hovering are input-bound
-  at 60 Hz. `startup_ms` is about 340 on the fixture (synchronous
-  `FileTree::scan`, git status, history).
+### Kept (in commit order)
+1. Heartbeat strip `HEARTBEAT_REPAINT_MS` 40 -> 80 and no repaint without a
+   pulse in the window: running_log 354 -> 149 frames/8 s (-14%).
+2. Worker thread wakes the UI (`request_repaint_after(LOG_WAKE)` per chunk,
+   `request_repaint()` on the result); `REPAINT_FAST` 100 ms polling removed,
+   500 ms slow tick kept while running/queued: log_quiet 12 Hz -> 2 Hz (-8%).
+3. Status message fade: `request_repaint_after(80 ms)` steps plus a scheduled
+   wake at the 4 s mark: status_fade 87 -> 29 frames (-4%); also fixes the
+   message never fading in a fully idle app.
+4. Steady caret (`visuals.text_cursor.blink = false` in `apply_theme`):
+   prompt_focus 51 -> 5 frames/8 s, and no blink frames in any later phase
+   (-11%). Visible change: the caret no longer blinks (tell the user).
+5. `resolve_in_path` memoised (found binaries re-validated with `is_file`,
+   misses re-probed after 60 s): the fs_change stall 326 -> 26 ms, startup
+   340 -> 73 ms warm (-22%). Root cause: every settings load probed up to five
+   CLIs with `zsh -l -c which`, twice for an untrusted repository.
+6. Cue transition flash `request_repaint_after(66 ms)` (~20 Hz) instead of
+   per-frame: kanban_running 44 -> 30, run_done_idle 28 -> 12 frames (-6%).
+7. Inline diff rows outside the clip rect only reserve their height
+   (`row_is_offscreen`, height learned from the first laid-out row):
+   diff_review center 688 -> 175 us/frame (-3%). Side-by-side not culled yet.
+8. `resolve_in_path` tries the process PATH (`which` crate, no spawn) before
+   the login shell: cold startup 203 -> 51 ms (-9%).
+9. Symbol outline uses `ScrollArea::show_rows`: file panel 100 -> 30 us/frame
+   (-5%).
+10. Cue cards outside the clip rect reserve their last rendered height
+    (`cue_card_heights`; editing/reply/tag/schedule cards always render):
+    pool 120 -> 45 us/frame, input frame p50 320 -> 190 us (-6%).
+11. fs change git refresh (dirty files, diff lines, ahead) on a background
+    thread via `GitRefresh`/`git_status_rx`, sequence-guarded: fs_change
+    27 -> 2 ms, jank 30 -> 0 (energy within noise; kept for smoothness).
+
+### Discarded / learned
+- Diff review without per-frame clones of the diff text and ParsedDiff
+  (take/put-back): not measurable at a 700-line diff; patch kept in the
+  scratchpad (`expB_diff_no_clone.patch`), fold in when touching large diffs.
+- Bench artefacts to remember: (a) `has_requested_repaint()` is true for any
+  delayed request, so out-of-band thread requests must be detected via the
+  request-repaint callback; (b) `Instant`-driven animations need real-time
+  pacing of every short repaint interval, not only immediate ones; (c)
+  `repaint_causes()` reports the previous pass (one frame of lag).
+- egui subtracts `predicted_dt` (~16.7 ms) from every `request_repaint_after`,
+  so a requested 40 ms is 43 Hz on screen and a 16 ms request becomes an
+  immediate double repaint. Any interval constant in this app means "minus one
+  frame".
+- A text field with focus blinks at ~6 Hz, not 2 Hz, for the same reason.
+- Input-driven frames (scroll/hover/typing at 60 Hz) are egui/eframe policy;
+  the app can only make them cheaper. Typing costs 3 frames per keystroke.
+
+### Where the remaining energy goes (segment 4, ~1470 ms)
+- ~1050 frames x 1 ms present tax, of which ~720 are input-bound (scroll,
+  hover, typing, diff scroll), 132 heartbeat (16 Hz by design), ~40 lava lamp
+  (2 Hz by design), 29 fade, ~25 flash, rest egui settle frames.
+- UI CPU ~370 ms: input frames now ~190-240 us (tree 25-30, pool 45-55,
+  center 50-60 code / 175 diff, egui + other panels ~80).
+- startup ~50 ms (FileTree::scan with gitignore checks, DB open, git status,
+  `git diff` subprocess for initial diff lines, history, worktrees).

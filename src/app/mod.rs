@@ -727,6 +727,9 @@ impl InitialProjectState {
     }
 }
 
+/// Branch info and the ahead-of-remote count for the first frame. The dirty
+/// file set is left empty: it is filled by the background refresh spawned at
+/// the end of `DirigentApp::new`, so startup does not wait for `git status`.
 fn initial_vcs_state(
     project_root: &Path,
     settings: &Settings,
@@ -736,13 +739,13 @@ fn initial_vcs_state(
             let jj_path = &settings.jj_cli_path;
             (
                 jj::jj_read_info(project_root, jj_path),
-                jj::jj_get_dirty_files(project_root, jj_path),
+                HashMap::new(),
                 jj::jj_get_ahead_of_remote(project_root, jj_path),
             )
         }
         VcsBackend::Git => (
             git::read_git_info(project_root),
-            git::get_dirty_files(project_root),
+            HashMap::new(),
             git::get_ahead_of_remote(project_root),
         ),
     }
@@ -880,15 +883,10 @@ impl DirigentApp {
             lsp_manager.log(e);
         }
 
-        let initial_diff_lines = if skip_scan {
-            HashMap::new()
-        } else {
-            vcs_dispatch::compute_diff_lines(
-                &settings.vcs_backend,
-                &settings.jj_cli_path,
-                &project_root,
-            )
-        };
+        // Dirty files and changed-line markers arrive from the first
+        // background VCS refresh (spawned below) instead of blocking the
+        // first frame on `git status` plus a `git diff` subprocess.
+        let initial_diff_lines = HashMap::new();
 
         let mut app = DirigentApp {
             project_root,
@@ -1173,6 +1171,7 @@ impl DirigentApp {
         }
         if !skip_scan {
             app.maybe_detect_pr();
+            app.spawn_git_refresh();
         }
         #[cfg(target_os = "macos")]
         update_macos_dock_icon(&app.settings.custom_dock_icon_path, &app.project_root);

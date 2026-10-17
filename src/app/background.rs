@@ -153,7 +153,7 @@ impl DirigentApp {
     /// take tens of milliseconds even on a small repository, which used to
     /// stall the frame on every debounced file change. The result arrives
     /// through `git_status_rx` and is applied in [`Self::handle_fs_changes`].
-    fn spawn_git_refresh(&self) {
+    pub(super) fn spawn_git_refresh(&self) {
         let root = self.project_root.clone();
         let backend = self.settings.vcs_backend.clone();
         let jj_path = self.settings.jj_cli_path.clone();
