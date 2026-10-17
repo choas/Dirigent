@@ -35,6 +35,8 @@ const VSYNC: f64 = 1.0 / 60.0;
 const PRESENT_TAX_MS: f64 = 1.0;
 /// How long (real time) to wait for a background thread's repaint request.
 const BG_WAIT: Duration = Duration::from_millis(400);
+/// How soon the UI is woken after a worker thread delivered new run output.
+const WORKER_WAKE: Duration = Duration::from_millis(100);
 
 /// CPU time consumed by the calling (UI) thread, in microseconds. Immune to
 /// other processes competing for cores, unlike wall-clock time.
@@ -621,10 +623,18 @@ fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
             beats.push_back(now);
             beats.push_back(now);
         }
-        // The PTY reader thread wakes the UI for every chunk.
-        s.ctx.request_repaint();
+        // The worker thread wakes the UI for every chunk.
+        s.ctx.request_repaint_after(WORKER_WAKE);
         s.idle_until(s.t + 0.5, false, &mut st);
     }
+    s.finish(st);
+
+    // 9b. Same view, but the run is quiet (model thinking / long tool call):
+    // the pulses have left the heartbeat window and no output arrives.
+    let mut st = s.phase("log_quiet", 8.0);
+    s.app.claude.log_heartbeats.remove(&running_id);
+    s.run_frame(Vec::new(), &mut st);
+    s.idle_until(s.t + 8.0, false, &mut st);
     s.finish(st);
 
     // 10. Run finished: close the log, cue moves to Review, back to idle.
@@ -725,6 +735,7 @@ fn energy_session() {
     let mut scroll_p95 = Vec::new();
     let mut scroll_cpu = Vec::new();
     let mut log_hz = Vec::new();
+    let mut log_quiet_hz = Vec::new();
     let mut running_hz = Vec::new();
     let mut max_frame = Vec::new();
     let mut fs_change_ms = Vec::new();
@@ -769,6 +780,7 @@ fn energy_session() {
         scroll_p95.push(find("scroll_code").percentile(0.95));
         scroll_cpu.push(find("scroll_code").cpu_ms);
         log_hz.push(find("running_log").hz());
+        log_quiet_hz.push(find("log_quiet").hz());
         running_hz.push(find("kanban_running").hz());
         max_frame.push(phases.iter().map(|p| p.max_us()).fold(0.0, f64::max));
         fs_change_ms.push(find("fs_change").max_us() / 1000.0);
@@ -785,6 +797,7 @@ fn energy_session() {
     println!("METRIC scroll_p95_us={:.0}", median(&mut scroll_p95));
     println!("METRIC scroll_cpu_ms={:.1}", median(&mut scroll_cpu));
     println!("METRIC log_hz={:.2}", median(&mut log_hz));
+    println!("METRIC log_quiet_hz={:.2}", median(&mut log_quiet_hz));
     println!("METRIC running_hz={:.2}", median(&mut running_hz));
     println!("METRIC max_frame_us={:.0}", median(&mut max_frame));
     println!("METRIC fs_change_ms={:.1}", median(&mut fs_change_ms));
