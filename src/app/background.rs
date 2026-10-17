@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -102,21 +103,20 @@ impl DirigentApp {
 
     /// Handle filesystem changes: rescan file tree, reload tabs, trigger agents.
     pub(super) fn handle_fs_changes(&mut self) {
-        // Poll for background git status results
-        if let Ok((root, dirty_files, ahead)) = self.git_status_rx.try_recv()
-            && root == self.project_root
-        {
-            self.git.dirty_files = dirty_files;
+        // Apply background VCS refreshes (see `spawn_git_refresh`); a result
+        // for a project we have since switched away from is dropped.
+        while let Ok(refresh) = self.git_status_rx.try_recv() {
+            if refresh.root != self.project_root || refresh.seq < self.git_refresh_applied {
+                continue;
+            }
+            self.git_refresh_applied = refresh.seq;
+            self.git.dirty_files = refresh.dirty_files;
             self.git
                 .selected_files
                 .retain(|f| self.git.dirty_files.contains_key(f));
             self.git.recompute_dirty_dirs(&self.project_root);
-            self.git.ahead_of_remote = ahead;
-            self.git.diff_lines = super::vcs_dispatch::compute_diff_lines(
-                &self.settings.vcs_backend,
-                &self.settings.jj_cli_path,
-                &self.project_root,
-            );
+            self.git.ahead_of_remote = refresh.ahead_of_remote;
+            self.git.diff_lines = refresh.diff_lines;
         }
 
         // Poll for async PR detection result
@@ -138,21 +138,7 @@ impl DirigentApp {
         self.fs_changed.store(false, Ordering::Relaxed);
         self.last_fs_rescan = std::time::Instant::now();
         self.reload_file_tree();
-        self.git.dirty_files = super::vcs_dispatch::get_dirty_files(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
-        self.git.diff_lines = super::vcs_dispatch::compute_diff_lines(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
-        self.git.ahead_of_remote = super::vcs_dispatch::get_ahead_of_remote(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
+        self.spawn_git_refresh();
         if !self.dialogs.is_open(super::DialogId::Settings) {
             self.reload_settings_from_disk();
         }
@@ -160,6 +146,37 @@ impl DirigentApp {
         self.reload_open_tabs();
         self.inbox_files = self.scan_and_filter_inbox();
         self.trigger_agents_for(&crate::agents::AgentTrigger::OnFileChange, None, "");
+    }
+
+    /// Recompute dirty files, the ahead-of-remote count and the changed-line
+    /// map on a background thread. `git status` plus a `git diff` subprocess
+    /// take tens of milliseconds even on a small repository, which used to
+    /// stall the frame on every debounced file change. The result arrives
+    /// through `git_status_rx` and is applied in [`Self::handle_fs_changes`].
+    fn spawn_git_refresh(&self) {
+        let root = self.project_root.clone();
+        let backend = self.settings.vcs_backend.clone();
+        let jj_path = self.settings.jj_cli_path.clone();
+        let tx = self.git_status_tx.clone();
+        let ctx = Arc::clone(&self.egui_ctx);
+        let seq = self.git_refresh_seq.get() + 1;
+        self.git_refresh_seq.set(seq);
+        std::thread::spawn(move || {
+            let refresh = super::GitRefresh {
+                seq,
+                dirty_files: super::vcs_dispatch::get_dirty_files(&backend, &jj_path, &root),
+                diff_lines: super::vcs_dispatch::compute_diff_lines(&backend, &jj_path, &root),
+                ahead_of_remote: super::vcs_dispatch::get_ahead_of_remote(
+                    &backend, &jj_path, &root,
+                ),
+                root,
+            };
+            if tx.send(refresh).is_ok()
+                && let Some(ctx) = ctx.get()
+            {
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Reload all open tabs from disk, notify LSP for changed files, and refresh

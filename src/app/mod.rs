@@ -48,6 +48,19 @@ use std::time::{Duration, Instant, SystemTime};
 
 type LinesWithCuesCache = Option<(String, u64, Arc<HashMap<usize, bool>>)>;
 
+/// Result of a background VCS refresh after a file-system change: the project
+/// it was computed for, dirty files, commits ahead of the remote, and the
+/// per-file changed-line map for the code viewer gutter.
+pub(crate) struct GitRefresh {
+    /// Sequence number of the request that produced this result, so a slow
+    /// older refresh cannot overwrite a newer one.
+    seq: u64,
+    root: PathBuf,
+    dirty_files: HashMap<String, char>,
+    ahead_of_remote: usize,
+    diff_lines: HashMap<String, Arc<HashMap<usize, types::DiffLineKind>>>,
+}
+
 // -- Timing constants --
 const FS_RESCAN_DEBOUNCE: Duration = Duration::from_secs(2);
 const LOG_SYNC_INTERVAL: Duration = Duration::from_secs(3);
@@ -266,8 +279,11 @@ pub struct DirigentApp {
 
     // Git state
     pub(super) git: GitState,
-    git_status_rx: mpsc::Receiver<(PathBuf, HashMap<String, char>, usize)>,
-    _git_status_tx: mpsc::Sender<(PathBuf, HashMap<String, char>, usize)>,
+    git_status_rx: mpsc::Receiver<GitRefresh>,
+    git_status_tx: mpsc::Sender<GitRefresh>,
+    /// Sequence numbers for background VCS refreshes: last spawned, last applied.
+    git_refresh_seq: std::cell::Cell<u64>,
+    git_refresh_applied: u64,
 
     /// Single source of truth for open dialogs: rendering, modal detection
     /// and Esc/backdrop dismissal all derive from this one registry.
@@ -905,8 +921,10 @@ impl DirigentApp {
             confirm_delete_archived: false,
             claude: ClaudeRunState::new(),
             diff_review: None,
-            _git_status_tx: git_status_tx,
+            git_status_tx,
             git_status_rx,
+            git_refresh_seq: std::cell::Cell::new(0),
+            git_refresh_applied: 0,
             git: GitState {
                 info: git_info,
                 diff_lines: initial_diff_lines,
