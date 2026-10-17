@@ -2,6 +2,8 @@ mod agents_poll;
 mod ansi;
 mod async_op;
 mod background;
+#[cfg(test)]
+mod bench;
 mod change_set_analysis;
 mod claude_code_name;
 mod claude_run;
