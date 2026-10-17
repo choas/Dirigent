@@ -12,8 +12,11 @@ const SEND_BUTTON_RESERVED_WIDTH: f32 = 44.0;
 const HEARTBEAT_HEIGHT: f32 = 22.0;
 /// Half-width of a single line-arrival pulse, in seconds.
 const HEARTBEAT_PULSE_SECS: f32 = 0.18;
-/// Repaint cadence while a run is active so the heartbeat scrolls smoothly.
-const HEARTBEAT_REPAINT_MS: u64 = 40;
+/// Repaint cadence while a pulse is inside the strip's window. egui subtracts
+/// its predicted frame time (~16 ms at 60 Hz) from every requested delay, so
+/// 80 ms here is about 16 repaints per second on screen; the old 40 ms came out
+/// at ~43 Hz, which is more than a 1.5 px-per-frame scroll needs.
+const HEARTBEAT_REPAINT_MS: u64 = 80;
 
 use crate::db::{CueStatus, Execution};
 use crate::settings::{CliProvider, HeartbeatStyle};
@@ -327,6 +330,7 @@ impl DirigentApp {
                 );
 
                 let style = self.settings.heartbeat_style.clone();
+                let animating = style != HeartbeatStyle::Off && !beats.is_empty();
                 let paint = HeartbeatPaint {
                     rect,
                     baseline_y,
@@ -336,8 +340,14 @@ impl DirigentApp {
                 };
                 paint_heartbeat_style(ui, &beats, &paint, style);
 
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(HEARTBEAT_REPAINT_MS));
+                // A flat baseline (no pulse inside the window, or the strip
+                // switched off) does not change between frames: no repaint.
+                if animating {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(
+                            HEARTBEAT_REPAINT_MS,
+                        ));
+                }
             });
     }
 
