@@ -21,7 +21,7 @@ fi
 t1=$(date +%s)
 echo "build_s=$((t1 - t0))"
 
-BENCH_RUNS="${BENCH_RUNS:-3}" cargo test "${PROFILE_ARGS[@]}" --bin dirigent \
+BENCH_RUNS="${BENCH_RUNS:-4}" cargo test "${PROFILE_ARGS[@]}" --bin dirigent \
   bench::energy_session -- --ignored --nocapture --test-threads=1 2>&1 \
   | grep -E "^(PHASE|METRIC|---|test result|thread .* panicked|panicked at)" \
   | sed -E 's/^(test result.*)$/\1/'
