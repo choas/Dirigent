@@ -14,7 +14,8 @@
 //! The headline number is `energy_ms`: UI-thread CPU time spent inside
 //! `App::ui` plus tessellation, plus a flat 1 ms per frame as a proxy for
 //! the GPU upload / present / compositor work the harness cannot see, plus
-//! the wall time by which individual frames overran one vsync (stalls).
+//! the wall time by which individual frames overran one vsync (stalls), plus
+//! the time `DirigentApp::new` blocks before the first frame (launch stall).
 //!
 //! Run with:
 //! `cargo test --release bench::energy_session -- --ignored --nocapture`
@@ -88,6 +89,12 @@ struct PhaseStats {
     /// Per-frame wall time in µs (for percentiles and the jank term).
     samples_us: Vec<f64>,
     causes: HashMap<String, usize>,
+    /// Sums of the app's own per-frame timers (µs): polling, file panel,
+    /// cue pool, central (code/diff/log) panel.
+    poll_us: f64,
+    tree_us: f64,
+    pool_us: f64,
+    code_us: f64,
 }
 
 impl PhaseStats {
@@ -238,6 +245,10 @@ impl Session {
         stats.cpu_ms += cpu_us / 1000.0;
         stats.wall_ms += us / 1000.0;
         stats.samples_us.push(us);
+        stats.poll_us += self.app.last_poll_time.as_secs_f64() * 1e6;
+        stats.tree_us += self.app.last_render_file_tree_time.as_secs_f64() * 1e6;
+        stats.pool_us += self.app.last_render_cue_pool_time.as_secs_f64() * 1e6;
+        stats.code_us += self.app.last_render_code_viewer_time.as_secs_f64() * 1e6;
         // `repaint_causes` reports the previous pass; one frame of lag is fine
         // for a per-phase summary.
         for cause in self.ctx.repaint_causes() {
@@ -368,8 +379,9 @@ impl Session {
     }
 
     fn finish(&mut self, stats: PhaseStats) {
+        let n = stats.frames.max(1) as f64;
         eprintln!(
-            "PHASE {:<15} dur={:>4.1}s frames={:>4} hz={:>6.2} cpu_ms={:>7.2} wall_ms={:>7.2} p50_us={:>6.0} p95_us={:>7.0} max_us={:>7.0}  causes: {}",
+            "PHASE {:<15} dur={:>4.1}s frames={:>4} hz={:>6.2} cpu_ms={:>7.2} wall_ms={:>7.2} p50_us={:>6.0} p95_us={:>7.0} max_us={:>7.0}  avg_us poll={:.0} tree={:.0} pool={:.0} center={:.0}  causes: {}",
             stats.name,
             stats.duration,
             stats.frames,
@@ -379,6 +391,10 @@ impl Session {
             stats.percentile(0.5),
             stats.percentile(0.95),
             stats.max_us(),
+            stats.poll_us / n,
+            stats.tree_us / n,
+            stats.pool_us / n,
+            stats.code_us / n,
             stats.top_causes(4),
         );
         self.phases.push(stats);
@@ -662,6 +678,56 @@ fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
     s.idle_until(s.t + 4.0, false, &mut st);
     s.finish(st);
 
+    // 10a. Review the run's diff: two modified files, inline view, idle then scroll.
+    let mut st = s.phase("diff_review", 6.0);
+    {
+        let edit = |rel: &str| {
+            let path = root.join(rel);
+            let text = std::fs::read_to_string(&path).expect("read fixture file");
+            let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+            for (i, line) in lines.iter_mut().enumerate() {
+                if i % 23 == 7 {
+                    line.push_str(" // reviewed");
+                }
+            }
+            lines.push("// appended by the benchmark".to_string());
+            std::fs::write(&path, lines.join("\n") + "\n").expect("write fixture file");
+        };
+        edit("src/app/mod.rs");
+        edit("src/app/background.rs");
+    }
+    let diff = crate::git::get_working_diff(root, &[]).expect("working diff");
+    let parsed = crate::diff_view::parse_unified_diff(&diff);
+    s.app.diff_review = Some(super::DiffReview {
+        cue_id: running_id,
+        diff,
+        cue_text: "Refactor the settings dialog into tabs".to_string(),
+        commit_hash: None,
+        commit_author: None,
+        parsed,
+        view_mode: crate::diff_view::DiffViewMode::Inline,
+        read_only: false,
+        collapsed_files: std::collections::HashSet::new(),
+        prompt_expanded: false,
+        reply_text: String::new(),
+        search_active: false,
+        search_query: String::new(),
+        search_matches: Vec::new(),
+        search_current: None,
+        staging: None,
+    });
+    let ev = s.move_pointer(code_pos);
+    s.run_frame(ev, &mut st);
+    s.idle_until(s.t + 4.0, true, &mut st);
+    s.drive(2.0, |_, _| vec![Session::wheel(-40.0)], &mut st);
+    s.finish(st);
+
+    let mut st = s.phase("diff_close", 1.0);
+    s.app.diff_review = None;
+    s.run_frame(Vec::new(), &mut st);
+    s.idle_until(s.t + 1.0, false, &mut st);
+    s.finish(st);
+
     // 10b. Pointer sweeps down the cue cards (hover-driven frames).
     let mut st = s.phase("hover_cards", 2.0);
     s.drive(
@@ -785,6 +851,7 @@ fn energy_session() {
         eprintln!("--- session {} ---", run + 1);
         let _ = std::fs::remove_dir_all(root.join(".Dirigent"));
         let _ = std::fs::remove_file(root.join("src/touched.rs"));
+        git(&root, &["checkout", "-q", "--", "."]);
         let (phases, startup_ms, proc_cpu_ms) = run_session(&root);
 
         let total_cpu: f64 = phases.iter().map(|p| p.cpu_ms).sum();
@@ -810,7 +877,7 @@ fn energy_session() {
             (acc.0 + p.frames, acc.1 + p.duration)
         });
 
-        energy.push(total_cpu + total_frames as f64 * PRESENT_TAX_MS + total_jank);
+        energy.push(total_cpu + total_frames as f64 * PRESENT_TAX_MS + total_jank + startup_ms);
         ui_cpu.push(total_cpu);
         ui_wall.push(total_wall);
         jank.push(total_jank);
