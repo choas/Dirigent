@@ -52,6 +52,16 @@ struct ResolvedPath {
     result: Option<String>,
 }
 
+/// Forget memoised probe results, so a benchmark can measure a cold start.
+#[cfg(test)]
+pub(crate) fn clear_resolve_cache() {
+    if let Some(cache) = RESOLVE_CACHE.get()
+        && let Ok(mut cache) = cache.lock()
+    {
+        cache.clear();
+    }
+}
+
 /// Memoised [`resolve_in_path`] results. Each probe spawns a login shell
 /// (`zsh -l -c which …`, tens of milliseconds) and settings are re-loaded on
 /// every debounced file-system change, so without this cache a handful of

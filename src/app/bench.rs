@@ -351,7 +351,9 @@ impl Session {
             }
             self.t = next_input;
             let events = make_events(self, tick);
-            self.run_frame(events, stats);
+            if !events.is_empty() {
+                self.run_frame(events, stats);
+            }
             tick += 1;
         }
         self.t = end;
@@ -523,6 +525,8 @@ fn prefilled_log() -> String {
 // ---------------------------------------------------------------------------
 
 fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
+    // Each session is a fresh app launch: no memoised CLI probes.
+    crate::settings::clear_resolve_cache();
     let (mut s, startup_ms) = Session::new(root);
     let cpu_start = process_cpu_ms();
     let running_id = seed_cues(&mut s.app);
@@ -602,6 +606,7 @@ fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
         .update_cue_status(running_id, CueStatus::Ready)
         .expect("start cue");
     s.app.cue_move_flash.insert(running_id, Instant::now());
+    s.app.claude.expand_running = true;
     s.app.reload_cues();
     s.app.claude.start_times.insert(running_id, Instant::now());
     s.app.claude.running_logs.insert(
@@ -651,9 +656,22 @@ fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
         .db
         .update_cue_status(running_id, CueStatus::Review)
         .expect("finish cue");
+    s.app.cue_move_flash.insert(running_id, Instant::now());
     s.app.reload_cues();
     s.run_frame(Vec::new(), &mut st);
     s.idle_until(s.t + 4.0, false, &mut st);
+    s.finish(st);
+
+    // 10b. Pointer sweeps down the cue cards (hover-driven frames).
+    let mut st = s.phase("hover_cards", 2.0);
+    s.drive(
+        2.0,
+        |s, tick| {
+            let y = 120.0 + (tick as f32 * 4.0) % 560.0;
+            s.move_pointer(egui::pos2(1080.0, y))
+        },
+        &mut st,
+    );
     s.finish(st);
 
     // 11. A transient status message fading out (4 s after it was set).
@@ -686,6 +704,22 @@ fn run_session(root: &Path) -> (Vec<PhaseStats>, f64, f64) {
         eprintln!("WARN prompt_focus: prompt text edit not found");
     }
     s.idle_until(s.t + 8.0, false, &mut st);
+    s.finish(st);
+
+    // 12b. Typing into the prompt at 10 characters per second.
+    let mut st = s.phase("prompt_typing", 3.0);
+    s.drive(
+        3.0,
+        |_, tick| {
+            if tick % 6 == 0 {
+                let ch = b"refactor the settings page into tabs"[(tick / 6) % 36] as char;
+                vec![egui::Event::Text(ch.to_string())]
+            } else {
+                Vec::new()
+            }
+        },
+        &mut st,
+    );
     s.finish(st);
 
     // 13. A file changed on disk (an editor save): debounce elapsed, rescan.
