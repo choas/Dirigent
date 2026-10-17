@@ -10,9 +10,10 @@
 //! repaints are paced in real time, so `Instant`-driven animations in the
 //! app expire the way they do on screen.
 //!
-//! The headline number is `energy_ms`: UI-thread time spent inside
+//! The headline number is `energy_ms`: UI-thread CPU time spent inside
 //! `App::ui` plus tessellation, plus a flat 1 ms per frame as a proxy for
-//! the GPU upload / present / compositor work the harness cannot see.
+//! the GPU upload / present / compositor work the harness cannot see, plus
+//! the wall time by which individual frames overran one vsync (stalls).
 //!
 //! Run with:
 //! `cargo test --release bench::energy_session -- --ignored --nocapture`
@@ -35,6 +36,19 @@ const PRESENT_TAX_MS: f64 = 1.0;
 /// How long (real time) to wait for a background thread's repaint request.
 const BG_WAIT: Duration = Duration::from_millis(400);
 
+/// CPU time consumed by the calling (UI) thread, in microseconds. Immune to
+/// other processes competing for cores, unlike wall-clock time.
+fn thread_cpu_us() -> f64 {
+    // SAFETY: `clock_gettime` only writes into the zero-initialised timespec.
+    unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) != 0 {
+            return 0.0;
+        }
+        ts.tv_sec as f64 * 1_000_000.0 + ts.tv_nsec as f64 / 1000.0
+    }
+}
+
 /// Whole-process CPU time (user + system) in milliseconds, so work moved to a
 /// background thread still shows up somewhere.
 fn process_cpu_ms() -> f64 {
@@ -53,12 +67,19 @@ fn process_cpu_ms() -> f64 {
     usage(libc::RUSAGE_SELF) + usage(libc::RUSAGE_CHILDREN)
 }
 
+/// A frame costs more than one vsync of wall time: the user sees a hitch.
+const JANK_BUDGET_US: f64 = 16_667.0;
+
 #[derive(Default, Clone)]
 struct PhaseStats {
     name: &'static str,
     duration: f64,
     frames: usize,
+    /// UI-thread CPU time (ms) spent in `App::ui` + tessellation.
     cpu_ms: f64,
+    /// Wall-clock time (ms) of the same work.
+    wall_ms: f64,
+    /// Per-frame wall time in µs (for percentiles and the jank term).
     samples_us: Vec<f64>,
     causes: HashMap<String, usize>,
 }
@@ -84,6 +105,15 @@ impl PhaseStats {
 
     fn max_us(&self) -> f64 {
         self.samples_us.iter().cloned().fold(0.0, f64::max)
+    }
+
+    /// Wall time beyond one vsync per frame, summed (ms): visible stalls.
+    fn jank_ms(&self) -> f64 {
+        self.samples_us
+            .iter()
+            .map(|us| (us - JANK_BUDGET_US).max(0.0))
+            .sum::<f64>()
+            / 1000.0
     }
 
     fn top_causes(&self, n: usize) -> String {
@@ -188,16 +218,19 @@ impl Session {
     fn run_frame(&mut self, events: Vec<egui::Event>, stats: &mut PhaseStats) {
         let raw = self.raw_input(events);
         let start = Instant::now();
+        let cpu_start = thread_cpu_us();
         let app = &mut self.app;
         let frame = &mut self.frame;
         let out = self.ctx.run_ui(raw, |ui| {
             eframe::App::ui(app, ui, frame);
         });
         let _ = self.ctx.tessellate(out.shapes, out.pixels_per_point);
+        let cpu_us = thread_cpu_us() - cpu_start;
         let us = start.elapsed().as_secs_f64() * 1_000_000.0;
 
         stats.frames += 1;
-        stats.cpu_ms += us / 1000.0;
+        stats.cpu_ms += cpu_us / 1000.0;
+        stats.wall_ms += us / 1000.0;
         stats.samples_us.push(us);
         // `repaint_causes` reports the previous pass; one frame of lag is fine
         // for a per-phase summary.
@@ -327,12 +360,13 @@ impl Session {
 
     fn finish(&mut self, stats: PhaseStats) {
         eprintln!(
-            "PHASE {:<15} dur={:>4.1}s frames={:>4} hz={:>6.2} cpu_ms={:>7.2} p50_us={:>6.0} p95_us={:>7.0} max_us={:>7.0}  causes: {}",
+            "PHASE {:<15} dur={:>4.1}s frames={:>4} hz={:>6.2} cpu_ms={:>7.2} wall_ms={:>7.2} p50_us={:>6.0} p95_us={:>7.0} max_us={:>7.0}  causes: {}",
             stats.name,
             stats.duration,
             stats.frames,
             stats.hz(),
             stats.cpu_ms,
+            stats.wall_ms,
             stats.percentile(0.5),
             stats.percentile(0.95),
             stats.max_us(),
@@ -683,7 +717,9 @@ fn energy_session() {
         .unwrap_or(3);
 
     let mut energy = Vec::new();
-    let mut ui_ms = Vec::new();
+    let mut ui_cpu = Vec::new();
+    let mut ui_wall = Vec::new();
+    let mut jank = Vec::new();
     let mut frames = Vec::new();
     let mut idle_hz = Vec::new();
     let mut scroll_p95 = Vec::new();
@@ -702,6 +738,8 @@ fn energy_session() {
         let (phases, startup_ms, proc_cpu_ms) = run_session(&root);
 
         let total_cpu: f64 = phases.iter().map(|p| p.cpu_ms).sum();
+        let total_wall: f64 = phases.iter().map(|p| p.wall_ms).sum();
+        let total_jank: f64 = phases.iter().map(|p| p.jank_ms()).sum();
         let total_frames: usize = phases.iter().map(|p| p.frames).sum();
         let find = |name: &str| {
             phases
@@ -722,8 +760,10 @@ fn energy_session() {
             (acc.0 + p.frames, acc.1 + p.duration)
         });
 
-        energy.push(total_cpu + total_frames as f64 * PRESENT_TAX_MS);
-        ui_ms.push(total_cpu);
+        energy.push(total_cpu + total_frames as f64 * PRESENT_TAX_MS + total_jank);
+        ui_cpu.push(total_cpu);
+        ui_wall.push(total_wall);
+        jank.push(total_jank);
         frames.push(total_frames as f64);
         idle_hz.push(idle_frames as f64 / idle_dur);
         scroll_p95.push(find("scroll_code").percentile(0.95));
@@ -737,7 +777,9 @@ fn energy_session() {
     }
 
     println!("METRIC energy_ms={:.1}", median(&mut energy));
-    println!("METRIC ui_ms={:.1}", median(&mut ui_ms));
+    println!("METRIC ui_cpu_ms={:.1}", median(&mut ui_cpu));
+    println!("METRIC ui_wall_ms={:.1}", median(&mut ui_wall));
+    println!("METRIC jank_ms={:.1}", median(&mut jank));
     println!("METRIC frames={:.0}", median(&mut frames));
     println!("METRIC idle_hz={:.3}", median(&mut idle_hz));
     println!("METRIC scroll_p95_us={:.0}", median(&mut scroll_p95));

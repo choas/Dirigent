@@ -1,0 +1,1 @@
+{"type": "config", "name": "dirigent-energy-smooth", "metricName": "energy_ms", "metricUnit": "ms", "bestDirection": "lower", "goal": "Reduce Dirigent's UI energy use (idle repaints, per-frame cost, stalls) without visible regressions", "branch": "autoresearch/energy-smooth-2026-10-17", "timestamp": 1792256464583}

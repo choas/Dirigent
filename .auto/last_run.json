@@ -1,0 +1,28 @@
+{
+ "cmd": "bash .auto/measure.sh",
+ "exit_code": 0,
+ "timed_out": false,
+ "duration_s": 40.203,
+ "metrics": {
+  "energy_ms": 1829.7,
+  "ui_cpu_ms": 502.2,
+  "ui_wall_ms": 798.4,
+  "jank_ms": 288.4,
+  "frames": 1040.0,
+  "idle_hz": 2.118,
+  "scroll_p95_us": 530.0,
+  "scroll_cpu_ms": 65.0,
+  "log_hz": 44.25,
+  "running_hz": 2.12,
+  "max_frame_us": 305116.0,
+  "fs_change_ms": 305.1,
+  "startup_ms": 348.2,
+  "proc_cpu_ms": 824.2
+ },
+ "primary": 1829.7,
+ "checks": "pass",
+ "checks_duration_s": 6.065,
+ "head": "393d35f",
+ "logged": false,
+ "timestamp": 1792256803934
+}
