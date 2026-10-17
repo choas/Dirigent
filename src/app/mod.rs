@@ -51,7 +51,6 @@ type LinesWithCuesCache = Option<(String, u64, Arc<HashMap<usize, bool>>)>;
 // -- Timing constants --
 const FS_RESCAN_DEBOUNCE: Duration = Duration::from_secs(2);
 const LOG_SYNC_INTERVAL: Duration = Duration::from_secs(3);
-const REPAINT_FAST: Duration = Duration::from_millis(100);
 const REPAINT_SLOW: Duration = Duration::from_millis(500);
 const ELAPSED_REPAINT: Duration = Duration::from_secs(1);
 

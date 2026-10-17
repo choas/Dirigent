@@ -6,9 +6,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::symbols;
-use super::{
-    DirigentApp, ELAPSED_REPAINT, FS_RESCAN_DEBOUNCE, LOG_SYNC_INTERVAL, REPAINT_FAST, REPAINT_SLOW,
-};
+use super::{DirigentApp, ELAPSED_REPAINT, FS_RESCAN_DEBOUNCE, LOG_SYNC_INTERVAL, REPAINT_SLOW};
 use crate::settings;
 
 /// Beyond this many buffered rename paths, pairing old and new names is
@@ -445,15 +443,11 @@ impl DirigentApp {
 
     /// Schedule repaint intervals based on current application state.
     pub(super) fn schedule_repaints(&self, ctx: &egui::Context) {
+        // While a run is active the worker thread wakes the UI for new output
+        // and for the result (see `spawn_provider_thread`); the slow tick only
+        // keeps elapsed labels and panic reaping current.
         let has_running = self.cached_has_running_cue;
-        if has_running {
-            let interval = if self.claude.show_log.is_some() {
-                REPAINT_FAST
-            } else {
-                REPAINT_SLOW
-            };
-            ctx.request_repaint_after(interval);
-        } else if !self.run_queue.is_empty() {
+        if has_running || !self.run_queue.is_empty() {
             ctx.request_repaint_after(REPAINT_SLOW);
         } else if self.fs_changed.load(Ordering::Relaxed) {
             ctx.request_repaint_after(FS_RESCAN_DEBOUNCE);
