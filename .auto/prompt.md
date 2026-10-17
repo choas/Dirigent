@@ -131,8 +131,22 @@ the metric. Numbers below are from the segment they were measured in.)
 11. fs change git refresh (dirty files, diff lines, ahead) on a background
     thread via `GitRefresh`/`git_status_rx`, sequence-guarded: fs_change
     27 -> 2 ms, jank 30 -> 0 (energy within noise; kept for smoothness).
+12. Startup no longer runs `git status` + `git diff` before the first frame:
+    dirty files and changed-line markers come from the first `GitRefresh`
+    (`spawn_git_refresh(true)` at the end of `new`): cold startup 51 -> 31 ms.
+13. Startup no longer runs `git worktree list` (a 12 ms subprocess): the
+    startup `GitRefresh` carries `worktrees: Option<Vec<_>>`; explicit
+    `reload_worktrees` stays synchronous: cold startup 27 -> 15 ms (-2.3%).
+
+Bench v6 (segment 5): time terms take the best of 4 sessions; run-to-run
+noise with 3-session medians was +-5% of `energy_ms`, larger than most of
+the remaining effects.
 
 ### Discarded / learned
+- `HoverTextExt::hover_text_if_hovered` (24 files): egui runs its tooltip
+  bookkeeping for every `on_hover_text` call, hovered or not (~1 us each,
+  50-145 calls per frame). Real but ~1% of the session; not worth a
+  project-wide convention. Patch: scratchpad `expG_hover_gate.patch`.
 - Diff review without per-frame clones of the diff text and ParsedDiff
   (take/put-back): not measurable at a 700-line diff; patch kept in the
   scratchpad (`expB_diff_no_clone.patch`), fold in when touching large diffs.
@@ -149,11 +163,18 @@ the metric. Numbers below are from the segment they were measured in.)
 - Input-driven frames (scroll/hover/typing at 60 Hz) are egui/eframe policy;
   the app can only make them cheaper. Typing costs 3 frames per keystroke.
 
-### Where the remaining energy goes (segment 4, ~1470 ms)
+### Where the remaining energy goes (segment 5, ~1395 ms)
 - ~1050 frames x 1 ms present tax, of which ~720 are input-bound (scroll,
   hover, typing, diff scroll), 132 heartbeat (16 Hz by design), ~40 lava lamp
   (2 Hz by design), 29 fade, ~25 flash, rest egui settle frames.
 - UI CPU ~370 ms: input frames now ~190-240 us (tree 25-30, pool 45-55,
   center 50-60 code / 175 diff, egui + other panels ~80).
-- startup ~50 ms (FileTree::scan with gitignore checks, DB open, git status,
-  `git diff` subprocess for initial diff lines, history, worktrees).
+- startup ~15 ms cold on the fixture (settings load ~7 ms with cold CLI
+  probes, DB open 3-4 ms, tree scan 2 ms, branch info + ahead 2.5 ms).
+
+### Status at the end of the session (2026-10-17)
+Ideas within scope are exhausted down to the noise floor: what remains is
+egui/eframe policy (a frame per input event, three frames per keystroke,
+settle frames) and animations the user chose (heartbeat 16 Hz, lava lamp
+2 Hz). Next steps are in `.auto/ideas.md`; `/autoresearch-finalize` splits
+the kept commits into reviewable branches.
