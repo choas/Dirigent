@@ -168,6 +168,9 @@ impl DirigentApp {
             8,
             egui::Color32::from_rgba_premultiplied(r, g, b, alpha),
         );
-        ui.ctx().request_repaint();
+        // The highlight fades over 50 alpha steps in 0.6 s: ~20 repaints per
+        // second (after egui's predicted-frame-time compensation) are plenty.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(66));
     }
 }
