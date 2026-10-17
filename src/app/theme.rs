@@ -117,7 +117,13 @@ impl DirigentApp {
             return;
         }
         self.needs_theme_apply = false;
-        ctx.set_visuals(self.settings.theme.visuals());
+        let mut visuals = self.settings.theme.visuals();
+        // A blinking caret costs ~6 repaints per second for as long as a text
+        // field has focus (egui wakes up early for each edge and then settles
+        // with two more frames). The prompt field keeps focus most of the
+        // time, so show a steady caret instead.
+        visuals.text_cursor.blink = false;
+        ctx.set_visuals(visuals);
         self.semantic = self
             .settings
             .theme
