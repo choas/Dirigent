@@ -14,6 +14,8 @@ enum PendingConfirmation {
     ForceRemoveWorktree,
     DeleteArchive,
     Trust,
+    /// Unsaved settings on close, or Save in an untrusted repository.
+    Settings,
     CustomTheme,
     FileDelete,
     HunkDiscard,
@@ -94,6 +96,9 @@ impl DirigentApp {
         if self.pending_trust.is_some() {
             return Some(P::Trust);
         }
+        if self.settings_page.prompt.is_some() {
+            return Some(P::Settings);
+        }
         if self.custom_theme_edit.is_some() {
             return Some(P::CustomTheme);
         }
@@ -128,6 +133,7 @@ impl DirigentApp {
             }
             DialogId::Commit => self.git.reset_commit_dialog_state(),
             DialogId::RepoPicker => self.cached_existing_repos.clear(),
+            DialogId::Settings => self.on_settings_closed(),
             _ => {}
         }
     }
@@ -173,6 +179,10 @@ impl DirigentApp {
         }
         if command_key_pressed(ctx, suppress, egui::Key::CloseBracket) {
             self.nav_forward();
+        }
+        if command_key_pressed(ctx, suppress, egui::Key::Comma) {
+            let category = self.settings_page.category;
+            self.open_settings(category);
         }
     }
 
@@ -275,6 +285,8 @@ impl DirigentApp {
             // Dismissing the trust prompt is a decline: the repository's
             // execution-capable settings stay disabled.
             P::Trust => self.decline_pending_trust(),
+            // "Keep editing" / "Cancel": nothing is saved or discarded.
+            P::Settings => self.settings_page.prompt = None,
             P::CustomTheme => {
                 if let Some(edit) = &self.custom_theme_edit {
                     edit.ai_cancel
@@ -311,6 +323,7 @@ impl DirigentApp {
         self.render_play_variables_dialog(ctx);
         self.render_git_init_dialog(ctx);
         self.render_trust_prompt_dialog(ctx);
+        self.render_settings_prompt_dialog(ctx);
         self.render_create_pr_dialog(ctx);
         self.render_move_to_branch_error_dialog(ctx);
         self.render_push_error_dialog(ctx);

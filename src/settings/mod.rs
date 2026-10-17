@@ -14,7 +14,9 @@ pub(crate) use app_settings::{
 };
 pub(crate) use commands::{CueCommand, default_commands};
 pub(crate) use home_guard::sync_home_guard_hook;
-pub(crate) use io::{PendingTrust, load_settings, resolve_in_path, save_settings};
+pub(crate) use io::{
+    PendingTrust, load_settings, resolve_in_path, save_settings, settings_file_fingerprint,
+};
 pub(crate) use playbook::{
     Play, PlayVariable, default_playbook, parse_play_variables, substitute_play_variables,
 };
@@ -25,6 +27,6 @@ pub(crate) use recent::{add_global_recent_project, add_recent_repo, load_global_
 pub(crate) use semantic_colors::SemanticColors;
 pub(crate) use theme::{CustomTheme, ThemeChoice};
 pub(crate) use trust::{
-    approve_fast_llm_key_host, fast_llm_key_host_approved,
-    record_approval as record_trust_approval, repo_settings_trusted,
+    TrustCheck, approve_fast_llm_key_host, evaluate_repo_trust, fast_llm_key_host_approved,
+    is_repo_safe_field, record_approval as record_trust_approval, repo_settings_trusted,
 };

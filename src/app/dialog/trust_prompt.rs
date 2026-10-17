@@ -61,6 +61,7 @@ impl DirigentApp {
             self.reload_commit_history();
             self.reload_worktrees();
         }
+        self.note_settings_persisted();
     }
 
     pub(in crate::app) fn decline_pending_trust(&mut self) {

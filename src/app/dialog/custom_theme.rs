@@ -179,6 +179,7 @@ impl DirigentApp {
             self.set_status_message(format!("Failed to save theme: {e}"));
         }
         self.needs_theme_apply = true;
+        self.note_settings_persisted();
     }
 
     /// Delete the currently edited custom theme.
@@ -208,6 +209,7 @@ impl DirigentApp {
             self.set_status_message(format!("Failed to save settings: {e}"));
         }
         self.needs_theme_apply = true;
+        self.note_settings_persisted();
     }
 
     /// Spawn a background thread to generate theme colors via Claude Code CLI.

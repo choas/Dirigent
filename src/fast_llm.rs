@@ -37,7 +37,7 @@ pub struct FastLlmConfig {
 /// exfiltration-capable. `https` is required; plain `http` is accepted only for
 /// loopback and private-network hosts (local Ollama, LM Studio, a LAN vLLM box),
 /// where the traffic cannot reach an external attacker.
-fn validate_base_url(base_url: &str) -> Result<String, String> {
+pub(crate) fn validate_base_url(base_url: &str) -> Result<String, String> {
     let url = url::Url::parse(base_url).map_err(|e| format!("invalid base URL: {e}"))?;
     let host = url.host().ok_or("base URL has no host")?;
     match url.scheme() {

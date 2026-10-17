@@ -57,16 +57,8 @@ impl DirigentApp {
         }
         let new_settings = settings_load.settings;
 
-        // Compare ignoring in-memory-only fields (recent_repos may differ from disk)
-        let mut current_cmp = self.settings.clone();
-        let mut new_cmp = new_settings.clone();
-        current_cmp.recent_repos = Vec::new();
-        new_cmp.recent_repos = Vec::new();
-
-        let current_json = serde_json::to_string(&current_cmp).unwrap_or_default();
-        let new_json = serde_json::to_string(&new_cmp).unwrap_or_default();
-
-        if current_json == new_json {
+        // Compare the persisted form (recent_repos may differ from disk).
+        if self.settings.persisted_json() == new_settings.persisted_json() {
             return;
         }
 
@@ -155,7 +147,12 @@ impl DirigentApp {
             &self.settings.jj_cli_path,
             &self.project_root,
         );
-        if !self.dialogs.is_open(super::DialogId::Settings) {
+        // While the settings page is being edited, an external change is
+        // surfaced on the page ("changed on disk") instead of replacing the
+        // user's unsaved edits.
+        if self.settings_editing() {
+            self.note_settings_disk_change();
+        } else {
             self.reload_settings_from_disk();
         }
         self.remap_renamed_tabs();

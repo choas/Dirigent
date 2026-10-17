@@ -1,28 +1,14 @@
+//! The Playbook page: one card per play.
+
 use eframe::egui;
 
+use super::row::{ConfirmAction, confirm_button, empty_hint};
 use crate::app::{DirigentApp, SPACE_SM, icon};
 use crate::settings::{self, default_playbook};
 
 impl DirigentApp {
-    pub(in crate::app) fn render_settings_playbook_section(&mut self, ui: &mut egui::Ui, fs: f32) {
-        let summary = format!("({} plays)", self.settings.playbook.len());
-        self.playbook_expanded = super::collapsible_section_header(
-            ui,
-            self.playbook_expanded,
-            "Playbook",
-            &summary,
-            fs,
-            self.semantic.secondary_text,
-            |ui| self.render_settings_playbook_actions(ui),
-        );
-
-        if self.playbook_expanded {
-            self.render_settings_playbook_list(ui, fs);
-        }
-    }
-
-    fn render_settings_playbook_actions(&mut self, ui: &mut egui::Ui) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    pub(super) fn render_playbook_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
             if ui.small_button("+ Add Play").clicked() {
                 self.settings.playbook.push(settings::Play {
                     name: "New Play".to_string(),
@@ -30,20 +16,29 @@ impl DirigentApp {
                     command: None,
                 });
             }
-            if ui.small_button("Reset Defaults").clicked() {
+            let question = format!(
+                "Replace {} play(s) with the defaults?",
+                self.settings.playbook.len()
+            );
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::ResetPlaybook,
+                "Reset Defaults",
+                &question,
+                "Reset",
+            ) {
                 self.settings.playbook = default_playbook();
             }
         });
     }
 
-    fn render_settings_playbook_list(&mut self, ui: &mut egui::Ui, fs: f32) {
-        ui.add_space(SPACE_SM);
-
+    pub(super) fn render_settings_playbook(&mut self, ui: &mut egui::Ui, fs: f32) {
         if self.settings.playbook.is_empty() {
-            ui.label(
-                egui::RichText::new("No plays configured. Add a play or reset to defaults.")
-                    .italics()
-                    .color(self.semantic.tertiary_text),
+            empty_hint(
+                ui,
+                &self.semantic,
+                "No plays configured. Add a play or reset to defaults.",
             );
         }
 

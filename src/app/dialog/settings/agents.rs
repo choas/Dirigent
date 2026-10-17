@@ -1,5 +1,9 @@
+//! The Agents page: the shared shell init and one card per agent.
+
 use eframe::egui;
 
+use super::SettingsActions;
+use super::row::{ConfirmAction, caption, confirm_button};
 use crate::agents::{
     AgentConfig, AgentKind, AgentLanguage, AgentTrigger, agents_for_language, default_agents,
     next_custom_id,
@@ -7,37 +11,8 @@ use crate::agents::{
 use crate::app::{DirigentApp, SPACE_SM, SPACE_XS};
 
 impl DirigentApp {
-    pub(in crate::app) fn render_settings_agents_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        fs: f32,
-        close: &mut bool,
-    ) {
-        let summary = format!(
-            "{}/{}",
-            self.settings.agents.iter().filter(|a| a.enabled).count(),
-            self.settings.agents.len()
-        );
-        self.agents_expanded = super::collapsible_section_header(
-            ui,
-            self.agents_expanded,
-            "Agents",
-            &summary,
-            fs,
-            self.semantic.secondary_text,
-            |ui| self.render_settings_agents_header_actions(ui),
-        );
-
-        if self.agents_expanded {
-            self.render_settings_agents_list(ui, close);
-        }
-    }
-
-    fn render_settings_agents_header_actions(&mut self, ui: &mut egui::Ui) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Reset Defaults").clicked() {
-                self.settings.agents = default_agents();
-            }
+    pub(super) fn render_agents_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
             if ui.small_button("+ Add Agent").clicked() {
                 let id = next_custom_id(&self.settings.agents);
                 self.settings.agents.push(AgentConfig {
@@ -51,48 +26,84 @@ impl DirigentApp {
                     before_run: String::new(),
                 });
             }
+            ui.separator();
+            ui.label("Language:");
+            egui::ComboBox::from_id_salt("agent_init_language")
+                .selected_text(self.settings_page.agents_init_language.label())
+                .show_ui(ui, |ui| {
+                    for lang in AgentLanguage::all() {
+                        ui.selectable_value(
+                            &mut self.settings_page.agents_init_language,
+                            *lang,
+                            lang.label(),
+                        );
+                    }
+                });
+            let count = self.settings.agents.len();
+            let language = self.settings_page.agents_init_language;
+            let question = format!(
+                "Replace {count} agent(s) with the {} presets?",
+                language.label()
+            );
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::InitAgents,
+                "Initialize",
+                &question,
+                "Initialize",
+            ) {
+                self.settings.agents = agents_for_language(language, &self.project_root);
+            }
+            ui.separator();
+            let question = format!("Replace {count} agent(s) with the defaults?");
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::ResetAgents,
+                "Reset Defaults",
+                &question,
+                "Reset",
+            ) {
+                self.settings.agents = default_agents();
+            }
         });
     }
 
-    fn render_settings_agents_list(&mut self, ui: &mut egui::Ui, close: &mut bool) {
-        ui.add_space(SPACE_SM);
-
+    pub(super) fn render_settings_agents(
+        &mut self,
+        ui: &mut egui::Ui,
+        actions: &mut SettingsActions,
+    ) {
         self.render_settings_agent_shell_init(ui);
 
         let card_width = ui.available_width();
         let mut delete_idx: Option<usize> = None;
-        let mut view_log_kind: Option<crate::agents::AgentKind> = None;
         let num_agents = self.settings.agents.len();
         for i in 0..num_agents {
-            self.render_settings_agent_card(ui, i, card_width, &mut delete_idx, &mut view_log_kind);
+            self.render_settings_agent_card(ui, i, card_width, &mut delete_idx, actions);
             ui.add_space(SPACE_SM);
         }
         if let Some(idx) = delete_idx {
             self.settings.agents.remove(idx);
         }
-        if let Some(kind) = view_log_kind {
-            self.agent_state.show_output = Some(kind);
-            self.agent_state.return_to_settings = true;
-            *close = true;
-        }
-
-        self.render_settings_agent_language_init(ui);
     }
 
     fn render_settings_agent_shell_init(&mut self, ui: &mut egui::Ui) {
         // Shell init (global, prepended to every agent command)
-        ui.label("Shell Init:");
+        ui.label("Shell init:");
         ui.add(
             egui::TextEdit::multiline(&mut self.settings.agent_shell_init)
                 .desired_width(f32::INFINITY)
                 .desired_rows(2)
-                .hint_text("e.g. source ~/.zprofile  (sets PATH, JAVA_HOME, …)")
+                .hint_text("e.g. source $HOME/.zprofile  (sets PATH, JAVA_HOME, …)")
                 .font(egui::TextStyle::Monospace),
         );
-        ui.label(
-            egui::RichText::new("Prepended to every agent command. Use this when the macOS app doesn't inherit your shell environment.")
-                .small()
-                .color(self.semantic.tertiary_text),
+        caption(
+            ui,
+            &self.semantic,
+            "Prepended to every agent command. Use this when the macOS app doesn't inherit \
+             your shell environment.",
         );
         ui.add_space(SPACE_SM);
     }
@@ -103,7 +114,7 @@ impl DirigentApp {
         i: usize,
         card_width: f32,
         delete_idx: &mut Option<usize>,
-        view_log_kind: &mut Option<crate::agents::AgentKind>,
+        actions: &mut SettingsActions,
     ) {
         self.semantic.card_frame().show(ui, |ui| {
             ui.set_width(card_width);
@@ -134,7 +145,7 @@ impl DirigentApp {
 
             self.render_settings_agent_fields(ui, i);
 
-            self.render_settings_agent_actions(ui, i, view_log_kind);
+            self.render_settings_agent_actions(ui, i, actions);
         });
     }
 
@@ -291,14 +302,6 @@ impl DirigentApp {
                     .suffix("s"),
             );
             self.settings.agents[i].timeout_secs = secs as u64;
-
-            let agent_kind = self.settings.agents[i].kind;
-            if self.agent_state.statuses.get(&agent_kind)
-                == Some(&crate::agents::AgentStatus::Running)
-                && ui.small_button("\u{2715} Cancel").clicked()
-            {
-                self.cancel_agent(agent_kind);
-            }
         });
         ui.end_row();
     }
@@ -307,7 +310,7 @@ impl DirigentApp {
         &mut self,
         ui: &mut egui::Ui,
         i: usize,
-        view_log_kind: &mut Option<crate::agents::AgentKind>,
+        actions: &mut SettingsActions,
     ) {
         ui.horizontal(|ui| {
             let agent_kind = self.settings.agents[i].kind;
@@ -317,21 +320,21 @@ impl DirigentApp {
                 if ui.small_button("\u{2715} Cancel").clicked() {
                     self.cancel_agent(agent_kind);
                 }
-            } else if ui.small_button("Run Now").clicked() {
-                self.trigger_agent_manual(self.settings.agents[i].kind);
+            } else if ui
+                .small_button("Run Now")
+                .on_hover_text("Run with the values above, unsaved edits included")
+                .clicked()
+            {
+                self.trigger_agent_manual(agent_kind);
             }
             if ui.small_button("View Logs").clicked() {
-                *view_log_kind = Some(self.settings.agents[i].kind);
+                actions.view_agent_log = Some(agent_kind);
             }
             self.render_settings_agent_status_label(ui, agent_kind);
         });
     }
 
-    fn render_settings_agent_status_label(
-        &mut self,
-        ui: &mut egui::Ui,
-        agent_kind: crate::agents::AgentKind,
-    ) {
+    fn render_settings_agent_status_label(&mut self, ui: &mut egui::Ui, agent_kind: AgentKind) {
         if let Some(status) = self.agent_state.statuses.get(&agent_kind) {
             let (icon_str, color) = match status {
                 crate::agents::AgentStatus::Running => ("\u{21BB} running", self.semantic.accent),
@@ -367,24 +370,5 @@ impl DirigentApp {
                     .color(self.semantic.tertiary_text),
             );
         }
-    }
-
-    fn render_settings_agent_language_init(&mut self, ui: &mut egui::Ui) {
-        // Initialize from language preset
-        ui.add_space(SPACE_SM);
-        ui.horizontal(|ui| {
-            ui.label("Language:");
-            egui::ComboBox::from_id_salt("agent_init_language")
-                .selected_text(self.agents_init_language.label())
-                .show_ui(ui, |ui| {
-                    for lang in AgentLanguage::all() {
-                        ui.selectable_value(&mut self.agents_init_language, *lang, lang.label());
-                    }
-                });
-            if ui.button("Initialize").clicked() {
-                self.settings.agents =
-                    agents_for_language(self.agents_init_language, &self.project_root);
-            }
-        });
     }
 }

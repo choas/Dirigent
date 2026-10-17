@@ -311,13 +311,14 @@ impl DirigentApp {
         }
     }
 
-    /// Handle closing the agent log and optionally returning to settings.
+    /// Handle closing the agent log and optionally returning to settings. The
+    /// settings session survived the round trip, so unsaved edits are intact
+    /// and nothing is reloaded from disk.
     fn handle_agent_log_close(&mut self) {
         self.agent_state.show_output = None;
         if self.agent_state.return_to_settings {
             self.agent_state.return_to_settings = false;
-            self.reload_settings_from_disk();
-            self.dialogs.open(super::super::DialogId::Settings);
+            self.open_settings(super::settings::SettingsCategory::Agents);
         }
     }
 }

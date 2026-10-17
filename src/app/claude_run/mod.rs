@@ -972,7 +972,9 @@ impl DirigentApp {
             .find(|c| c.id == result.cue_id)
             .map(|c| c.text.clone())
             .unwrap_or_default();
-        if !self.dialogs.is_open(super::DialogId::Settings) {
+        if self.settings_editing() {
+            self.note_settings_disk_change();
+        } else {
             self.reload_settings_from_disk();
         }
         let agents_started =
