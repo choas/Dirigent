@@ -6,9 +6,10 @@
 //! a rendered markdown file) and simulates the event loop the way eframe
 //! does: a frame runs when there is input, when the app's own
 //! `request_repaint_after` deadline arrives, or when a background thread
-//! requests a repaint. Frames are capped at 60 Hz. Streaks of immediate
-//! repaints are paced in real time, so `Instant`-driven animations in the
-//! app expire the way they do on screen.
+//! requests a repaint. Frames are capped at 60 Hz. Repaint intervals shorter
+//! than 250 ms (animations) are paced in real time, so `Instant`-driven
+//! animations in the app expire the way they do on screen; slower periodic
+//! ticks are fast-forwarded.
 //!
 //! The headline number is `energy_ms`: UI-thread CPU time spent inside
 //! `App::ui` plus tessellation, plus a flat 1 ms per frame as a proxy for
@@ -37,6 +38,9 @@ const PRESENT_TAX_MS: f64 = 1.0;
 const BG_WAIT: Duration = Duration::from_millis(400);
 /// How soon the UI is woken after a worker thread delivered new run output.
 const WORKER_WAKE: Duration = Duration::from_millis(100);
+/// App-requested repaint intervals shorter than this are animations and run in
+/// real time; longer periodic ticks are fast-forwarded in virtual time.
+const ANIM_PACE_MAX_SECS: f64 = 0.25;
 
 /// CPU time consumed by the calling (UI) thread, in microseconds. Immune to
 /// other processes competing for cores, unlike wall-clock time.
@@ -271,13 +275,14 @@ impl Session {
             .map(|d| self.last_frame_t.max(self.t) + d)
     }
 
-    /// Run a repaint-triggered frame at virtual time `at`. Immediate repaints
-    /// (a streak at the 60 Hz cap) are paced in real time so the app's
-    /// `Instant`-based animations expire as they would on screen.
+    /// Run a repaint-triggered frame at virtual time `at`. Short intervals
+    /// (animations: immediate repaints, fades, the heartbeat strip) are paced
+    /// in real time so the app's `Instant`-based animations expire as they
+    /// would on screen; long periodic ticks are fast-forwarded.
     fn repaint_frame_at(&mut self, at: f64, stats: &mut PhaseStats) {
-        let immediate = at - self.last_frame_t <= VSYNC + 1e-6;
-        if immediate {
-            let due = self.last_frame_real + Duration::from_secs_f64(VSYNC);
+        let interval = at - self.last_frame_t;
+        if interval < ANIM_PACE_MAX_SECS {
+            let due = self.last_frame_real + Duration::from_secs_f64(interval.max(VSYNC));
             let now = Instant::now();
             if due > now {
                 std::thread::sleep(due - now);
