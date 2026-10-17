@@ -471,7 +471,7 @@ struct DiffRowContext<'a> {
 /// Whether the next row would be entirely outside the visible part of the
 /// scroll area (with one row of margin), so it can be skipped. Returns the
 /// row height to reserve in that case.
-fn row_is_offscreen(ui: &egui::Ui, row_height: Option<f32>) -> Option<f32> {
+pub(crate) fn row_is_offscreen(ui: &egui::Ui, row_height: Option<f32>) -> Option<f32> {
     let height = row_height?;
     let top = ui.next_widget_position().y;
     let clip = ui.clip_rect();

@@ -38,6 +38,8 @@ impl DirigentApp {
         });
 
         self.render_transition_flash(ui, cue, &frame_resp);
+        self.cue_card_heights
+            .insert(cue.id, frame_resp.response.rect.height());
         ui.add_space(SPACE_XS);
     }
 }

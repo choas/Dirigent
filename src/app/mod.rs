@@ -348,6 +348,9 @@ pub struct DirigentApp {
 
     // Expanded activity logbooks (cue IDs with open logbook)
     logbook_expanded: HashSet<i64>,
+    /// Last rendered height of each cue card, so cards scrolled out of view
+    /// can reserve their space without being laid out.
+    cue_card_heights: HashMap<i64, f32>,
 
     // Cached activity logbook data (avoids DB queries every frame for expanded cues)
     activity_cache: HashMap<i64, (Vec<crate::db::ActivityEntry>, Vec<crate::db::AgentRunEntry>)>,
@@ -1033,6 +1036,7 @@ impl DirigentApp {
             cue_move_flash: HashMap::new(),
             cue_text_expanded: HashSet::new(),
             logbook_expanded: HashSet::new(),
+            cue_card_heights: HashMap::new(),
             activity_cache: HashMap::new(),
             agent_output_expanded: HashSet::new(),
             show_agent_runs_for_cue: None,
@@ -1333,6 +1337,7 @@ impl DirigentApp {
         self.cue_warnings.retain(|id, _| live_ids.contains(id));
         self.cue_text_expanded.retain(|id| live_ids.contains(id));
         self.logbook_expanded.retain(|id| live_ids.contains(id));
+        self.cue_card_heights.retain(|id, _| live_ids.contains(id));
         self.agent_output_expanded
             .retain(|(cue_id, _)| live_ids.contains(cue_id));
         self.activity_cache.retain(|id, _| {
