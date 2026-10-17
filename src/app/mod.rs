@@ -59,6 +59,9 @@ pub(crate) struct GitRefresh {
     dirty_files: HashMap<String, char>,
     ahead_of_remote: usize,
     diff_lines: HashMap<String, Arc<HashMap<usize, types::DiffLineKind>>>,
+    /// Worktree list, only gathered by the startup refresh (`git worktree
+    /// list` is a subprocess); explicit reloads stay synchronous.
+    worktrees: Option<Vec<git::WorktreeInfo>>,
 }
 
 // -- Timing constants --
@@ -697,7 +700,9 @@ fn load_initial_project_state(
     let limit = 10_usize.max(ahead_of_remote);
     let (commit_history, commit_history_total) =
         initial_commit_history(project_root, settings, limit);
-    let worktrees = initial_worktrees(project_root, settings);
+    // Worktrees arrive with the first background VCS refresh (see
+    // `DirigentApp::new`); `git worktree list` is a subprocess.
+    let worktrees = Vec::new();
     InitialProjectState {
         file_tree,
         cues,
@@ -768,15 +773,6 @@ fn initial_commit_history(
             git::read_commit_history(project_root, limit),
             git::count_commits(project_root),
         ),
-    }
-}
-
-fn initial_worktrees(project_root: &Path, settings: &Settings) -> Vec<git::WorktreeInfo> {
-    match settings.vcs_backend {
-        VcsBackend::Jj => {
-            jj::jj_list_workspaces(project_root, &settings.jj_cli_path).unwrap_or_default()
-        }
-        VcsBackend::Git => git::list_worktrees(project_root).unwrap_or_default(),
     }
 }
 
@@ -1171,7 +1167,7 @@ impl DirigentApp {
         }
         if !skip_scan {
             app.maybe_detect_pr();
-            app.spawn_git_refresh();
+            app.spawn_git_refresh(true);
         }
         #[cfg(target_os = "macos")]
         update_macos_dock_icon(&app.settings.custom_dock_icon_path, &app.project_root);

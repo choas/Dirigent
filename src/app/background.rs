@@ -117,6 +117,9 @@ impl DirigentApp {
             self.git.recompute_dirty_dirs(&self.project_root);
             self.git.ahead_of_remote = refresh.ahead_of_remote;
             self.git.diff_lines = refresh.diff_lines;
+            if let Some(worktrees) = refresh.worktrees {
+                self.git.worktrees = worktrees;
+            }
         }
 
         // Poll for async PR detection result
@@ -138,7 +141,7 @@ impl DirigentApp {
         self.fs_changed.store(false, Ordering::Relaxed);
         self.last_fs_rescan = std::time::Instant::now();
         self.reload_file_tree();
-        self.spawn_git_refresh();
+        self.spawn_git_refresh(false);
         if !self.dialogs.is_open(super::DialogId::Settings) {
             self.reload_settings_from_disk();
         }
@@ -153,7 +156,7 @@ impl DirigentApp {
     /// take tens of milliseconds even on a small repository, which used to
     /// stall the frame on every debounced file change. The result arrives
     /// through `git_status_rx` and is applied in [`Self::handle_fs_changes`].
-    pub(super) fn spawn_git_refresh(&self) {
+    pub(super) fn spawn_git_refresh(&self, with_worktrees: bool) {
         let root = self.project_root.clone();
         let backend = self.settings.vcs_backend.clone();
         let jj_path = self.settings.jj_cli_path.clone();
@@ -162,6 +165,14 @@ impl DirigentApp {
         let seq = self.git_refresh_seq.get() + 1;
         self.git_refresh_seq.set(seq);
         std::thread::spawn(move || {
+            let worktrees = with_worktrees.then(|| match backend {
+                crate::settings::VcsBackend::Jj => {
+                    crate::jj::jj_list_workspaces(&root, &jj_path).unwrap_or_default()
+                }
+                crate::settings::VcsBackend::Git => {
+                    crate::git::list_worktrees(&root).unwrap_or_default()
+                }
+            });
             let refresh = super::GitRefresh {
                 seq,
                 dirty_files: super::vcs_dispatch::get_dirty_files(&backend, &jj_path, &root),
@@ -169,6 +180,7 @@ impl DirigentApp {
                 ahead_of_remote: super::vcs_dispatch::get_ahead_of_remote(
                     &backend, &jj_path, &root,
                 ),
+                worktrees,
                 root,
             };
             if tx.send(refresh).is_ok()
