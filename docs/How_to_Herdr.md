@@ -12,7 +12,7 @@ Status: **experimental**. Verified with herdr 0.9.0 and Claude Code 2.1.302. The
 ## Setup
 
 1. Install herdr and start it (`herdr`), so its server is running.
-2. Open **Settings → General** and set **CLI Provider** to **Herdr**. Alternatively, keep your provider and use the **H** button next to the prompt field to send a single prompt to herdr.
+2. Open **Settings → Provider** and set **Provider** to **Herdr**. Alternatively, keep your provider and use the **H** button next to the prompt field to send a single prompt to herdr.
 3. Check the fields:
 
 | Field | Meaning |

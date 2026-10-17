@@ -292,7 +292,7 @@ src/
 │   │   ├── pull_unmerged.rs  — Unmerged files guidance dialog
 │   │   ├── repo.rs           — Repository picker and recent repos
 │   │   ├── running_log.rs    — Live conversation viewer for Claude/OpenCode output
-│   │   └── settings/         — Settings panel (general, LSP, sources, agents, commands, playbook)
+│   │   └── settings/         — Settings page (left-hand categories, one file per page)
 │   └── panels/
 │       ├── menu_bar.rs       — Application menu bar
 │       ├── repo_bar.rs       — Repository and branch bar

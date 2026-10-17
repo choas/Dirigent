@@ -12,7 +12,7 @@ Background and design: [acp-concept.md](acp-concept.md). The reverse direction, 
 ## Setup
 
 1. Install an ACP-capable agent (see the table below) and authenticate it with its own CLI once. Dirigent cannot run interactive logins.
-2. Open **Settings → General**, set **CLI Provider** to **ACP Agent**.
+2. Open **Settings → Provider**, set **Provider** to **ACP Agent**.
 3. Fill in:
 
 | Field | Meaning | Example |
@@ -82,7 +82,7 @@ File access through `fs/*` is confined to the project root regardless of these s
 
 ## Testing the connection
 
-**Settings → General → Test Connection** works for every CLI provider, not just ACP. It sends the prompt `hello` with the settings currently on screen (unsaved edits included) and passes if a non-empty reply comes back:
+**Settings → Provider → Test Connection** works for every CLI provider, not just ACP. It sends the prompt `hello` with the settings currently on screen (unsaved edits included) and passes if a non-empty reply comes back:
 
 - `✓ <first line of the reply> (3.2s)`: the CLI started, authenticated and answered. Hover for the full reply.
 - `✗ <error>`: the CLI failed to start, needs authentication, returned an error, or replied with nothing. Hover for the full message, which includes the agent's stderr when it exited.
