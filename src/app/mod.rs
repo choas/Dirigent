@@ -110,6 +110,7 @@ use crate::ssh;
 // Re-export items from submodules so existing sibling modules can use `super::icon` etc.
 use async_op::{AsyncOp, AsyncPoll};
 use claude_run::ClaudeRunState;
+pub(crate) use dialog::settings::{SettingsCategory, SettingsPageState};
 pub(crate) use dialog_registry::DialogId;
 use dialog_registry::DialogRegistry;
 use sources_poll::SourceState;
@@ -128,7 +129,7 @@ struct InitialProjectState {
     worktrees: Vec<git::WorktreeInfo>,
 }
 use types::{
-    CodeViewerState, ConnectionTest, CueAction, DiffReview, EditingCue, GitState, GitViewDiffMode,
+    CodeViewerState, CueAction, DiffReview, EditingCue, GitState, GitViewDiffMode,
     NavigationHistory, PendingPlay, PrState, SearchState, StagingState, create_tab_state,
 };
 
@@ -276,16 +277,9 @@ pub struct DirigentApp {
     settings: Settings,
     pub(super) semantic: SemanticColors,
     needs_theme_apply: bool,
-    playbook_expanded: bool,
-    sources_expanded: bool,
-    agents_expanded: bool,
-    commands_expanded: bool,
-    lsp_expanded: bool,
-    /// Per-server-id warning when shlex fails to parse the arguments field.
-    lsp_args_parse_warnings: std::collections::HashMap<String, String>,
-    ssh_expanded: bool,
-    agents_init_language: crate::agents::AgentLanguage,
-    lsp_init_language: crate::lsp::LspLanguage,
+    /// Everything the settings page keeps between frames (category, edit
+    /// snapshot, model caches, connection test, ...).
+    settings_page: SettingsPageState,
 
     // Global prompt
     global_prompt_input: String,
@@ -358,20 +352,6 @@ pub struct DirigentApp {
     // Per-cue agent runs viewer (cue ID whose agent runs to show in central panel)
     show_agent_runs_for_cue: Option<i64>,
     cached_agent_runs_for_cue: (Option<i64>, Vec<crate::db::AgentRunEntry>),
-
-    // OpenCode models (cached from CLI)
-    pub(super) opencode_models: Vec<String>,
-    opencode_models_loading: bool,
-    // One-shot guard: the CLI returns an empty Vec on failure, so an
-    // is_empty() check alone would respawn the fetch every frame.
-    pub(super) opencode_models_fetch_attempted: bool,
-    opencode_models_rx: mpsc::Receiver<Vec<String>>,
-
-    // Gemini models (cached from CLI)
-    pub(super) gemini_models: Vec<String>,
-    gemini_models_loading: bool,
-    pub(super) gemini_models_fetch_attempted: bool,
-    gemini_models_rx: mpsc::Receiver<Vec<String>>,
 
     // Agent run history cleanup tracking
     last_agent_cleanup: Instant,
@@ -519,9 +499,6 @@ pub struct DirigentApp {
 
     // Custom theme editor dialog
     custom_theme_edit: Option<CustomThemeEdit>,
-
-    // Settings "Test Connection" probe of the selected CLI provider
-    connection_test: Option<ConnectionTest>,
 
     // Deferred auto-commit: cue IDs waiting for AfterRun agents to finish
     pending_auto_commits: Vec<i64>,
@@ -985,15 +962,7 @@ impl DirigentApp {
             semantic,
             dialogs: DialogRegistry::default(),
             needs_theme_apply: true,
-            playbook_expanded: false,
-            sources_expanded: false,
-            agents_expanded: false,
-            commands_expanded: false,
-            lsp_expanded: false,
-            lsp_args_parse_warnings: std::collections::HashMap::new(),
-            ssh_expanded: false,
-            agents_init_language: crate::agents::AgentLanguage::Rust,
-            lsp_init_language: crate::lsp::LspLanguage::Rust,
+            settings_page: SettingsPageState::default(),
             global_prompt_input: String::new(),
             global_prompt_images: Vec::new(),
             repo_path_input: String::new(),
@@ -1036,15 +1005,6 @@ impl DirigentApp {
             agent_output_expanded: HashSet::new(),
             show_agent_runs_for_cue: None,
             cached_agent_runs_for_cue: (None, Vec::new()),
-            opencode_models: Vec::new(),
-            opencode_models_loading: false,
-            opencode_models_fetch_attempted: false,
-            opencode_models_rx: mpsc::channel().1,
-
-            gemini_models: Vec::new(),
-            gemini_models_loading: false,
-            gemini_models_fetch_attempted: false,
-            gemini_models_rx: mpsc::channel().1,
             last_agent_cleanup: Instant::now(),
             run_queue: Vec::new(),
             follow_up_queue: HashMap::new(),
@@ -1120,7 +1080,6 @@ impl DirigentApp {
             folder_compare_rx: None,
 
             custom_theme_edit: None,
-            connection_test: None,
 
             pending_auto_commits: Vec::new(),
             user_reviewed_auto_commits: HashSet::new(),
@@ -1425,6 +1384,12 @@ impl DirigentApp {
     /// so the code viewer becomes visible.
     fn dismiss_central_overlays(&mut self) {
         self.close_dialog(DialogId::Settings);
+        self.dismiss_central_overlays_except_settings();
+    }
+
+    /// Make room for the settings page: close the other central overlays
+    /// without touching the settings session.
+    fn dismiss_central_overlays_except_settings(&mut self) {
         self.diff_review = None;
         // Only clear conversation history when dismissing the log overlay, not
         // when opening it (process_show_running_log loads history first).

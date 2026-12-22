@@ -28,5 +28,5 @@ mod pull_unmerged;
 mod push_error;
 mod repo;
 mod running_log;
-mod settings;
+pub(super) mod settings;
 mod trust_prompt;

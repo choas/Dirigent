@@ -209,11 +209,18 @@ fn evaluate_with_store(
 /// that spawns processes must not have to trust that every caller (and every
 /// future caller) went through it — re-check here immediately before acting.
 pub(crate) fn repo_settings_trusted(repo_root: &Path) -> bool {
+    evaluate_repo_trust(repo_root).trusted
+}
+
+/// Trust status of the repository's on-disk `.Dirigent/settings.json`: the
+/// same evaluation [`load_settings`](super::io::load_settings) performs, for
+/// display on the settings page (which fields are withheld and why).
+pub(crate) fn evaluate_repo_trust(repo_root: &Path) -> TrustCheck {
     let path = repo_root.join(".Dirigent").join("settings.json");
     let file_value: Option<serde_json::Value> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|contents| serde_json::from_str(&contents).ok());
-    evaluate(repo_root, file_value.as_ref()).trusted
+    evaluate(repo_root, file_value.as_ref())
 }
 
 /// Record the user's approval of an execution-capable field set for a repo.

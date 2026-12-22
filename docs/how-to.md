@@ -177,8 +177,8 @@ Worktrees let you work on multiple branches simultaneously without switching.
 
 Dirigent supports OpenCode as an alternative to Claude Code, enabling models from OpenAI, Google, and Anthropic.
 
-1. Open **Settings > General**
-2. Change **CLI Provider** from Claude to OpenCode
+1. Open **Settings > Provider**
+2. Change **Provider** from Claude to OpenCode
 3. Configure the OpenCode model (e.g. `openai/o3`, `google/gemini-2.5-pro`)
 4. Set the CLI path if `opencode` is not on your PATH
 5. Click **Test Connection** to check that OpenCode starts and answers. This works for every provider.
@@ -189,8 +189,8 @@ The rest of the workflow (cues, diffs, review) works the same regardless of prov
 
 LSP provides diagnostics, hover info, go-to-definition, and find-references.
 
-1. Open **Settings > LSP**
-2. Enable the **LSP** toggle
+1. Open **Settings > Language Servers**
+2. Enable the **Enabled** toggle (it starts the servers immediately)
 3. Dirigent ships with presets for 13 languages: Rust, TypeScript, Python, Go, Java, C#, C/C++, Ruby, Swift, Kotlin, Elixir, Zig, Lua
 4. Each preset specifies the language server binary (e.g. `rust-analyzer`, `typescript-language-server`)
 5. Ensure the language server is installed on your system
@@ -229,8 +229,9 @@ The sidebar's Git log shows a compact lane graph. For a full-window view:
 Dirigent drives either backend through the same UI.
 
 1. Dirigent switches automatically when the project has a `.jj` directory
-2. Otherwise set **Settings > Version control > VCS backend** to `Jj`; on a
-   git-only repository Dirigent offers to run `jj git init --colocate`
+2. Otherwise set **Settings > Version Control > Backend** to `Jj`; on a
+   git-only repository **Save** (or the inline **Initialize now** button) runs
+   `jj git init --colocate`
 3. The Git menu becomes the jj menu: commit describes the working copy and
    starts a new change, and branches become bookmarks
 4. Per-cue workspaces replace worktrees — see
@@ -248,7 +249,7 @@ A longer walkthrough lives in [jj-demo-walkthrough.md](jj-demo-walkthrough.md).
 
 ## Create a custom theme
 
-1. Open **Settings > General**
+1. Open **Settings > Appearance**
 2. Click **+** next to the theme dropdown — the new theme starts as a copy of
    the current one
 3. Adjust the colors; **✎** re-opens an existing custom theme for editing
@@ -262,7 +263,7 @@ cues while it works.
 
 1. Mention "dirigent" anywhere in the cue or prompt text — that is the trigger
 2. Dirigent writes an MCP config into `.Dirigent/` and passes it to the run
-3. Override the server binary or database in **Settings > Dirigent MCP server**
+3. Override the server binary or database in **Settings > Runs > Dirigent MCP**
    if they are not where Dirigent expects them
 
 Full tool list: [How_to_Dirigent_MCP.md](How_to_Dirigent_MCP.md).

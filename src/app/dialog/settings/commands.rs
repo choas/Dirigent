@@ -1,28 +1,14 @@
+//! The Commands page: one card per `[name]` cue command.
+
 use eframe::egui;
 
+use super::row::{ConfirmAction, confirm_button, empty_hint};
 use crate::app::{DirigentApp, SPACE_SM, SPACE_XS, icon};
 use crate::settings;
 
 impl DirigentApp {
-    pub(in crate::app) fn render_settings_commands_section(&mut self, ui: &mut egui::Ui, fs: f32) {
-        let summary = format!("({} commands)", self.settings.commands.len());
-        self.commands_expanded = super::collapsible_section_header(
-            ui,
-            self.commands_expanded,
-            "Commands",
-            &summary,
-            fs,
-            self.semantic.secondary_text,
-            |ui| self.render_commands_header_buttons(ui),
-        );
-
-        if self.commands_expanded {
-            self.render_settings_commands_list(ui, fs);
-        }
-    }
-
-    fn render_commands_header_buttons(&mut self, ui: &mut egui::Ui) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    pub(super) fn render_commands_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
             if ui.small_button("+ Add Command").clicked() {
                 self.settings.commands.push(settings::CueCommand {
                     name: "new".to_string(),
@@ -32,26 +18,29 @@ impl DirigentApp {
                     cli_args: String::new(),
                 });
             }
-            if ui.small_button("Reset Defaults").clicked() {
+            let question = format!(
+                "Replace {} command(s) with the defaults?",
+                self.settings.commands.len()
+            );
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::ResetCommands,
+                "Reset Defaults",
+                &question,
+                "Reset",
+            ) {
                 self.settings.commands = settings::default_commands();
             }
         });
     }
 
-    fn render_settings_commands_list(&mut self, ui: &mut egui::Ui, fs: f32) {
-        ui.add_space(SPACE_XS);
-        ui.label(
-            egui::RichText::new("Prefix a cue with [name] to activate a command. Use {task} in the prompt template for the cue text.")
-                .small()
-                .color(self.semantic.tertiary_text),
-        );
-        ui.add_space(SPACE_SM);
-
+    pub(super) fn render_settings_commands(&mut self, ui: &mut egui::Ui, fs: f32) {
         if self.settings.commands.is_empty() {
-            ui.label(
-                egui::RichText::new("No commands configured. Add a command or reset to defaults.")
-                    .italics()
-                    .color(self.semantic.tertiary_text),
+            empty_hint(
+                ui,
+                &self.semantic,
+                "No commands configured. Add a command or reset to defaults.",
             );
         }
 

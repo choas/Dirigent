@@ -5,7 +5,7 @@ Dirigent supports [OpenCode](https://github.com/nicepkg/opencode) as an alternat
 ## Running OpenCode with Dirigent
 
 1. Install OpenCode: follow [OpenCode installation instructions](https://github.com/nicepkg/opencode)
-2. In Dirigent, go to **Settings** and set the CLI backend to **OpenCode**
+2. In Dirigent, go to **Settings > Provider** and set the provider to **OpenCode**
 3. Configure (all optional):
    - **CLI Path** — path to the `opencode` binary. Auto-detected on startup by searching the login shell PATH, plain PATH, and well-known directories (Homebrew, npm, `.local`, `.nvm`). Leave empty if auto-detection works.
    - **Model** — selected from a dropdown populated by `opencode models`. Default models include `openai/o1`, `openai/o3`, `openai/o4-mini`, `openai/gpt-4.1`, `anthropic/claude-sonnet-4-6`, `anthropic/claude-opus-4-6`. Click the refresh button (↻) to re-fetch available models.
@@ -86,7 +86,7 @@ If OpenCode still prompts or blocks, check the log for `service=permission` entr
 
 OpenCode reads project-level config from a `.opencode` file (JSON or YAML) in the project root. To set up Yolo mode, create `.opencode/config.json` or configure permissions via the OpenCode TUI settings.
 
-Alternatively, when running via Dirigent, you can pass extra arguments in **Settings > Extra Args** that OpenCode supports for the `run` subcommand.
+Alternatively, when running via Dirigent, you can pass extra arguments in **Settings > Provider > Extra arguments** that OpenCode supports for the `run` subcommand.
 
 ### Safety Considerations
 

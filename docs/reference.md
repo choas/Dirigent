@@ -65,6 +65,10 @@ All shortcuts use the Command key on macOS.
 | Shortcut | Action |
 |----------|--------|
 | Cmd+N | Open new Dirigent window |
+| Cmd+, | Open Settings (on the last category) |
+| Cmd+S | Save settings (while the Settings page is open) |
+| Esc | Close the Settings page; asks first when there are unsaved changes |
+| Cmd+Shift+[ / Cmd+Shift+] | Previous / next settings category |
 
 ### Tabs
 
@@ -72,80 +76,66 @@ Right-click a tab for additional actions: Close All, Close Others, Close to Righ
 
 ## Settings
 
-Settings are stored per-project in `.Dirigent/settings.json` and edited via the Settings dialog in the app.
+Settings are stored per-project in `.Dirigent/settings.json` and edited on the
+Settings page (**Dirigent → Settings…**, `Cmd+,`). The page has a category list
+on the left — type in its filter box to jump to a category — and one page per
+category, listed below in that order. Edits apply to the running session
+immediately; **Save** (`Cmd+S`) writes them to the project file, **Discard**
+reverts to the saved state, and closing the page with unsaved changes asks
+first. If the file changes on disk while the page is open (an agent editing
+it, a `git pull`), the page offers to reload it or keep your edits.
+
+Execution-capable fields carry a lock glyph (per row on mixed pages, once in
+the header on pages where every field is gated) — see
+[Repository trust](#repository-trust). In an untrusted repository the gated
+pages show a banner, and Save asks before overwriting the repository's
+withheld values.
 
 ### Repository trust
 
 Because `.Dirigent/settings.json` arrives with a checkout, many of its fields are execution-capable input (LSP server commands, source commands, pre/post-run scripts, agent commands, extra CLI args, program paths, LLM endpoints, …). On the first open of a repository — or whenever those fields change on disk outside the app — Dirigent shows exactly the execution-capable fields and asks for approval. Until you trust the repository, those fields stay at their defaults and `--dangerously-skip-permissions` is off, so agents run restricted. Only cosmetic fields (theme, fonts, layout, notifications) apply without approval; any settings field not on that safe list — including fields added in future versions — is gated by default. Approvals are remembered per repository by a content hash of the execution-capable fields in `~/Library/Application Support/Dirigent/trusted_repos.json`.
 
-### General
+### Provider
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| Theme | enum | Dark | UI color theme (see [Themes](#themes)) |
-| Font family | string | Menlo | Monospace font for code and UI |
-| Font size | float | 13.0 | Font size in points |
-| Notify sound | bool | true | Play sound when a cue finishes |
-| Notify popup | bool | true | Show macOS notification popup |
-| Running animation | enum | LavaLamp | Overlay during runs: `Off`, `LavaLamp`, `ClaudeCodeName`, `Dino`, `Jujutsu`, `Thunderdome` |
-| Prompt suggestions | bool | false | Show heuristic refinement hints below prompt |
-| Auto-context: file | bool | false | Include surrounding lines around cue location in prompt |
-| Auto-context: git diff | bool | false | Include current git diff in prompt |
-| Font weight | enum | Regular | `Light`, `Regular`, `Medium`, `SemiBold`, `Bold` |
-| Custom themes | list | empty | User-defined themes (see [Themes](#themes)) |
-| Diff color scheme | enum | RedGreen | `RedGreen`, `RedBlue`, `YellowBlue` |
-| Heartbeat style | enum | Heartbeat | Status-bar activity indicator: `Heartbeat`, `Wave`, `GabbaPeak`, `MorseCode`, `Off` |
-| Claude Code display name | string | empty | Rename "Claude Code" in the UI |
-| Custom dock icon path | string | empty | PNG used as the macOS Dock icon; falls back to a project `logo.png` |
-| Show frame timing | bool | false | Overlay per-panel render times (debugging) |
-| External diff tool | string | empty | Command used to open a diff externally instead of the built-in viewer |
-
-### CLI Provider
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| CLI provider | enum | Claude | `Claude`, `OpenCode`, `Gemini`, `Codex`, `ACP Agent`, or `Herdr` |
+| Provider | enum | Claude | `Claude`, `OpenCode`, `Gemini`, `Codex`, `ACP Agent`, or `Herdr`. The page shows the selected provider's fields; Herdr shows its own binary and then the Claude fields it drives |
+| Model | string | per provider | Pick a known model or type any model id; OpenCode and Gemini can refresh the list from their CLI (↻) |
+| Claude custom models | list | empty | Additional model ids for the Claude model list, one per line |
+| CLI path / Agent command | string | (auto-detect) | Path to the provider's binary (`claude`, `opencode`, `gemini`, `codex`, `herdr`); the ACP agent executable, e.g. `opencode`, `gemini`, `goose` ([How_to_ACP.md](How_to_ACP.md)) |
+| Extra arguments | string | empty | Additional CLI arguments appended to every invocation |
+| Environment variables | string | empty | Claude, OpenCode, Gemini: names of variables to forward, one per line. Codex, ACP: `KEY=VALUE` lines set on the agent process |
+| Pre-run / post-run script | string | empty | Shell scripts executed around each run |
+| PTY (Claude) | bool | true | Drive `claude` through a pseudo-terminal (the interactive TUI). Off falls back to headless `claude -p` |
+| Permissions (Claude, Herdr, ACP) | bool | true | Mirror of **Skip permissions** on [Security & Trust](#security--trust) |
 | Test Connection | button | — | Sends `hello` to the selected provider with the current (unsaved) settings and shows the reply or error; pre/post-run scripts are skipped ([How_to_ACP.md](How_to_ACP.md#testing-the-connection)) |
-| Claude model | string | claude-opus-4-8 | Model to use with Claude Code |
-| Claude custom models | list | empty | Additional model names for the dropdown |
-| Claude CLI path | string | (auto-detect) | Path to `claude` binary; auto-detected via `which` |
-| Claude extra args | string | empty | Additional CLI arguments appended to every invocation |
-| Claude env vars | string | empty | Environment variable names to forward (one per line) |
-| Claude pre-run script | string | empty | Shell script executed before each Claude run |
-| Claude post-run script | string | empty | Shell script executed after each Claude run |
-| Skip permissions | bool | true | Append `--dangerously-skip-permissions` to CLI |
-| Claude use PTY | bool | true | Drive `claude` through a pseudo-terminal (the interactive TUI). Off falls back to headless `claude -p`. |
-| OpenCode model | string | openai/o1 | Model for OpenCode provider |
-| OpenCode CLI path | string | (auto-detect) | Path to `opencode` binary |
-| OpenCode extra args | string | empty | Additional OpenCode CLI arguments |
-| OpenCode env vars / pre-run / post-run | string | empty | As for Claude, per provider |
-| Gemini model | string | gemini-2.5-flash | Model for the Gemini provider |
-| Gemini CLI path | string | (auto-detect) | Path to `gemini` binary |
-| Gemini extra args / env vars / pre-run / post-run | string | empty | As for Claude, per provider |
-| Codex model | string | gpt-5-codex | Model for the Codex provider |
-| Codex CLI path | string | (auto-detect) | Path to `codex` binary |
-| Codex extra args / env vars / pre-run / post-run | string | empty | As for Claude, per provider |
-| ACP agent command | string | empty | ACP agent executable, e.g. `opencode`, `gemini`, `goose` ([How_to_ACP.md](How_to_ACP.md)) |
-| ACP extra args | string | empty | Arguments that start the agent in ACP mode, e.g. `acp`, `--experimental-acp` |
-| ACP env vars | string | empty | `KEY=VAL` lines set on the agent process |
-| ACP pre-/post-run script | string | empty | Shell scripts executed around each ACP run |
-| Herdr CLI path | string | (auto-detect) | Path to `herdr`; a configured path that does not resolve is an error. The Herdr provider otherwise uses the Claude model, CLI path, extra args, env vars and scripts ([How_to_Herdr.md](How_to_Herdr.md)) |
-| Auto-continue | bool | false | Re-prompt a run that stopped with unfinished work |
-| Auto-continue max | int | 3 | Cap on consecutive auto-continues per cue |
+
+Each provider's fields are stored under their own keys (`claude_model`,
+`claude_cli_path`, `opencode_model`, …, `acp_cli_path`, `herdr_cli_path`), so
+switching providers keeps every provider's configuration. The Herdr provider
+uses the Claude model, CLI path, extra args, env vars and scripts
+([How_to_Herdr.md](How_to_Herdr.md)).
 
 Pre/post-run scripts only execute for a repository whose execution-capable
 settings you approved — see [Repository trust](#repository-trust). In an
 unapproved repository they are skipped with a warning; the run itself still
 proceeds.
 
-### Version control
+### Runs
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| VCS backend | enum | Git | `Git` or `Jj`. Auto-switches to `Jj` when the project has a `.jj` directory. |
-| jj CLI path | string | (auto-detect) | Path to the `jj` binary |
-| Auto commit | bool | false | Commit automatically when a run's changes are accepted |
-| Commit footer | bool | true | Append Dirigent's co-author footer to commit messages |
+| Prompt suggestions | bool | false | Show heuristic refinement hints below the prompt field |
+| Auto-context: file | bool | false | Include surrounding lines around the cue location in the prompt |
+| Auto-context: git diff | bool | false | Include the current git diff in the prompt |
+| Auto-continue | bool | false | Re-prompt a run that stopped with unfinished work |
+| Auto-continue max | int | 3 | Cap on consecutive auto-continues per cue |
+| MCP server binary | string | (auto-detect) | Path to the `dirigent-mcp` binary; the page shows whether it is found |
+| MCP database | string | (project DB) | Fallback database when the project has no `.Dirigent/Dirigent.db` |
+
+Dirigent exposes its own cue database over MCP so an agent can read and move
+cues mid-run. It is injected automatically when the prompt mentions
+"dirigent" ([How_to_Dirigent_MCP.md](How_to_Dirigent_MCP.md)).
 
 ### Fast LLM
 
@@ -157,55 +147,15 @@ provider.
 |---------|------|---------|-------------|
 | Fast LLM enabled | bool | false | Use the Fast LLM for quick jobs |
 | Fast LLM provider | string | Ollama | Label for the OpenAI-compatible endpoint |
-| Fast LLM base URL | string | `http://localhost:11434/v1` | OpenAI-compatible endpoint. A non-local URL requires explicit approval before any repository content is sent to it. |
-| Fast LLM API key | string | empty | Bearer token for the endpoint |
+| Fast LLM base URL | string | `http://localhost:11434/v1` | OpenAI-compatible endpoint; the page validates it inline. Must be https unless the host is local or on a private network |
+| Fast LLM API key | string | empty | Bearer token for the endpoint, stored in `.Dirigent/settings.json`. Save approves sending it to the configured origin |
 | Fast LLM model | string | gemma4:26b-mlx | Model identifier |
-
-### Dirigent MCP server
-
-Dirigent exposes its own cue database over MCP so an agent can read and move
-cues mid-run. Injected automatically when the prompt mentions "dirigent".
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| MCP server path | string | (auto-detect) | Path to the `dirigent-mcp-server` binary |
-| MCP database path | string | (project DB) | Override the database the MCP server reads |
-
-### SSH servers
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| SSH servers | list | empty | Remote hosts browsable from the SSH panel (name, host, username) |
-
-### Security
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| Allow home folder access | bool | false | When false, installs a Claude Code hook that blocks tool calls targeting personal directories |
-
-### Agents
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| Agents | list | Format, Lint, Build, Test | Post-run automation agents |
-| Agent shell init | string | empty | Shell snippet prepended to agent commands (useful for PATH setup on macOS GUI launches) |
-
-Each agent has: name, command, trigger, and optional language.
-
-### LSP
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| LSP enabled | bool | false | Master toggle for Language Server Protocol |
-| LSP servers | list | 13 presets | Server configurations per language |
-
-A server's command must be the language server binary itself. Shells, exec wrappers and language interpreters (`sh`, `env`, `xargs`, `node`, `python3`, `java`, …) are refused as the command, and eval-style arguments (`-c`, `-e`, `--eval`, `-exec`, …) are refused in the args list — otherwise a repository's `.Dirigent/settings.json` could run arbitrary code through a server definition. Wrap such an invocation in a small executable script on your PATH and point the command at that. Servers also do not start until the repository is trusted (see [Repository trust](#repository-trust)).
 
 ### Sources
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| Sources | list | empty | External cue source integrations |
+| Sources | list | empty | External cue source integrations. Tokens typed on the page are session-only; put them in the environment or `.env` to keep them |
 
 ### Commands
 
@@ -218,6 +168,82 @@ A server's command must be the language server binary itself. Shells, exec wrapp
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | Playbook | list | 11 defaults | Predefined prompt templates (see [Playbook](#playbook)) |
+
+### Agents
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Agent shell init | string | empty | Shell snippet prepended to agent commands (useful for PATH setup on macOS GUI launches) |
+| Agents | list | Format, Lint, Build, Test | Post-run automation agents |
+
+Each agent has: name, command, trigger, and optional language. **Initialize**
+replaces the list with a language's presets and **Reset Defaults** with the
+built-in set; both ask once before replacing.
+
+### Language Servers
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Enabled | bool | false | Master toggle for Language Server Protocol; starts or stops the servers immediately |
+| LSP servers | list | 13 presets | Server configurations per language |
+
+A server's command must be the language server binary itself. Shells, exec wrappers and language interpreters (`sh`, `env`, `xargs`, `node`, `python3`, `java`, …) are refused as the command, and eval-style arguments (`-c`, `-e`, `--eval`, `-exec`, …) are refused in the args list — otherwise a repository's `.Dirigent/settings.json` could run arbitrary code through a server definition. Wrap such an invocation in a small executable script on your PATH and point the command at that. Servers also do not start until the repository is trusted (see [Repository trust](#repository-trust)).
+
+### Version Control
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Backend | enum | Git | `Git` or `Jj`. Auto-switches to `Jj` when the project has a `.jj` directory; on a git-only repository Save (or **Initialize now**) runs `jj git init --colocate` |
+| jj CLI path | string | (auto-detect) | Path to the `jj` binary |
+| Auto-commit | bool | false | Commit each cue automatically when it completes (the same switch as on the workflow toolbar) |
+| Commit footer | bool | true | Append Dirigent's footer to commit messages |
+| External diff tool | string | empty | Command "Compare to…" launches with the two folder paths instead of the built-in view |
+
+### SSH Servers
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| SSH servers | list | empty | Remote hosts browsable from the SSH panel (name, host, username, auth). Passwords are not saved. **Test Connection** checks SSH and SFTP and reports on the card |
+
+### Appearance
+
+Changes on this page preview immediately; the dock icon applies on Save.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Theme | enum | Dark | UI color theme (see [Themes](#themes)) |
+| Custom themes | list | empty | User-defined themes, edited with **+** / **✎** next to the theme (see [Themes](#themes)) |
+| Font family | string | Menlo | Monospace font for code and UI |
+| Font size | float | 13.0 | Font size in points |
+| Font weight | enum | Regular | `Light`, `Regular`, `Medium`, `SemiBold`, `Bold` |
+| Diff color scheme | enum | RedGreen | `RedGreen`, `RedBlue`, `YellowBlue` |
+| Run animation | enum | LavaLamp | Overlay during runs: `Off`, `LavaLamp`, `ClaudeCodeName`, `Dino`, `Jujutsu`, `Thunderdome` |
+| Claude Code display name | string | empty | Rename "Claude Code" in the UI |
+| Heartbeat style | enum | Heartbeat | Status-bar activity indicator: `Heartbeat`, `Wave`, `GabbaPeak`, `MorseCode`, `Off` |
+| Custom dock icon path | string | empty | PNG used as the macOS Dock icon; falls back to a project `logo.png` |
+| Notify sound | bool | true | Play sound when a cue finishes |
+| Notify popup | bool | true | Show macOS notification popup |
+
+### Security & Trust
+
+Shows whether this repository is trusted on this machine, lists the
+execution-capable fields its settings file sets while they are withheld, and
+offers **Review and trust…** (the approval dialog again) and **Reload from
+disk**.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Skip permissions | bool | true | Claude and Herdr: append `--dangerously-skip-permissions`; ACP: auto-approve the agent's permission requests. Forced off while the repository is untrusted |
+| Allow home folder access | bool | false | When false, Save installs a Claude Code hook that blocks tool calls targeting personal directories |
+
+### Advanced
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| Show frame timing | bool | false | Overlay per-panel render times (debugging) |
+
+The page also shows the settings file's path, with **Reveal in Finder** and
+**Reload from disk**.
 
 ## Cue Commands
 

@@ -368,6 +368,17 @@ fn save_settings_after_env_migration(project_root: &Path, settings: &Settings) {
     }
 }
 
+/// Content fingerprint of `.Dirigent/settings.json` (`None` when absent).
+///
+/// The settings page compares it across filesystem events to notice edits
+/// made outside the app while the page is open, without re-running the load
+/// path (which probes the login shell for CLI binaries).
+pub(crate) fn settings_file_fingerprint(project_root: &Path) -> Option<String> {
+    let path = project_root.join(".Dirigent").join("settings.json");
+    let bytes = std::fs::read(path).ok()?;
+    Some(blake3::hash(&bytes).to_hex().to_string())
+}
+
 pub(crate) fn save_settings(project_root: &Path, settings: &Settings) -> Result<(), String> {
     let dir = project_root.join(".Dirigent");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create settings dir: {}", e))?;

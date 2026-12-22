@@ -1,6 +1,10 @@
+//! The Language Servers page: the master switch, one card per server, and
+//! the status log.
+
 use eframe::egui;
 
-use crate::app::{DirigentApp, SPACE_MD, SPACE_SM, SPACE_XS, icon};
+use super::row::{ConfirmAction, caption, confirm_button, settings_grid};
+use crate::app::{DirigentApp, SPACE_MD, SPACE_SM, SPACE_XS};
 use crate::lsp::{
     LspLanguage, LspServerConfig, default_lsp_servers, lsp_install_hint, lsp_servers_for_language,
 };
@@ -20,73 +24,7 @@ struct LspCardActions {
 }
 
 impl DirigentApp {
-    pub(in crate::app) fn render_settings_lsp_section(&mut self, ui: &mut egui::Ui, fs: f32) {
-        let running = self.lsp.running_servers().len();
-        let total = self
-            .settings
-            .lsp_servers
-            .iter()
-            .filter(|s| s.enabled)
-            .count();
-        let summary = format!("{}/{} running", running, total);
-        self.lsp_expanded = super::collapsible_section_header(
-            ui,
-            self.lsp_expanded,
-            "Language Servers (LSP)",
-            &summary,
-            fs,
-            self.semantic.secondary_text,
-            |_ui| {},
-        );
-        if !self.lsp_expanded {
-            return;
-        }
-        ui.add_space(SPACE_SM);
-        self.render_lsp_master_toggle(ui);
-        ui.add_space(SPACE_SM);
-        self.render_lsp_action_buttons(ui);
-        ui.add_space(SPACE_SM);
-        let actions = self.render_lsp_server_cards(ui, fs);
-        self.apply_lsp_card_actions(actions);
-        self.render_lsp_language_init(ui);
-        self.render_lsp_status_log(ui);
-    }
-
-    fn log_lsp_error(&mut self, result: Result<(), String>) {
-        if let Err(e) = result {
-            log::error!("[lsp] {}", e);
-            self.lsp.log(e);
-        }
-    }
-
-    fn render_lsp_master_toggle(&mut self, ui: &mut egui::Ui) {
-        egui::Grid::new("lsp_master_grid")
-            .num_columns(2)
-            .spacing([SPACE_MD, SPACE_SM])
-            .show(ui, |ui| {
-                ui.label("LSP Enabled:");
-                if ui
-                    .checkbox(
-                        &mut self.settings.lsp_enabled,
-                        "Start language servers on launch",
-                    )
-                    .on_hover_text(
-                        "When enabled, Dirigent spawns configured language servers for code intelligence (hover, go-to-definition, diagnostics).",
-                    )
-                    .changed()
-                {
-                    if self.settings.lsp_enabled {
-                        let result = self.lsp.start_servers(&self.settings.lsp_servers);
-                        self.log_lsp_error(result);
-                    } else {
-                        self.lsp.stop_all();
-                    }
-                }
-                ui.end_row();
-            });
-    }
-
-    fn render_lsp_action_buttons(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_lsp_toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui.small_button("+ Add Server").clicked() {
                 self.settings.lsp_servers.push(LspServerConfig {
@@ -99,13 +37,6 @@ impl DirigentApp {
                     enabled: false,
                 });
             }
-            if ui.small_button("Reset Defaults").clicked() {
-                self.settings.lsp_servers = default_lsp_servers();
-                if self.settings.lsp_enabled {
-                    let result = self.lsp.reconcile(&self.settings.lsp_servers);
-                    self.log_lsp_error(result);
-                }
-            }
             if self.settings.lsp_enabled
                 && ui
                     .small_button("\u{21BB} Restart All")
@@ -115,15 +46,113 @@ impl DirigentApp {
                 let result = self.lsp.restart_all(&self.settings.lsp_servers);
                 self.log_lsp_error(result);
             }
+            ui.separator();
+            ui.label("Language:");
+            egui::ComboBox::from_id_salt("lsp_init_language")
+                .selected_text(self.settings_page.lsp_init_language.label())
+                .show_ui(ui, |ui| {
+                    for lang in LspLanguage::all() {
+                        ui.selectable_value(
+                            &mut self.settings_page.lsp_init_language,
+                            *lang,
+                            lang.label(),
+                        );
+                    }
+                });
+            let count = self.settings.lsp_servers.len();
+            let language = self.settings_page.lsp_init_language;
+            let question = format!(
+                "Replace {count} server(s) with the {} presets?",
+                language.label()
+            );
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::InitLsp,
+                "Initialize",
+                &question,
+                "Initialize",
+            ) {
+                self.settings.lsp_servers = lsp_servers_for_language(language);
+                self.reconcile_lsp_if_enabled();
+            }
+            ui.separator();
+            let question = format!("Replace {count} server(s) with the defaults?");
+            if confirm_button(
+                ui,
+                &mut self.settings_page.confirm,
+                ConfirmAction::ResetLsp,
+                "Reset Defaults",
+                &question,
+                "Reset",
+            ) {
+                self.settings.lsp_servers = default_lsp_servers();
+                self.reconcile_lsp_if_enabled();
+            }
         });
     }
 
-    fn render_lsp_server_cards(&mut self, ui: &mut egui::Ui, fs: f32) -> LspCardActions {
+    pub(super) fn render_settings_lsp(&mut self, ui: &mut egui::Ui) {
+        self.render_lsp_master_toggle(ui);
+        ui.add_space(SPACE_SM);
+        let actions = self.render_lsp_server_cards(ui);
+        self.apply_lsp_card_actions(actions);
+        self.render_lsp_status_log(ui);
+    }
+
+    pub(super) fn log_lsp_error(&mut self, result: Result<(), String>) {
+        if let Err(e) = result {
+            log::error!("[lsp] {}", e);
+            self.lsp.log(e);
+        }
+    }
+
+    fn reconcile_lsp_if_enabled(&mut self) {
+        if self.settings.lsp_enabled {
+            let result = self.lsp.reconcile(&self.settings.lsp_servers);
+            self.log_lsp_error(result);
+        }
+    }
+
+    fn render_lsp_master_toggle(&mut self, ui: &mut egui::Ui) {
+        settings_grid("lsp_master_grid").show(ui, |ui| {
+            ui.label("Enabled:");
+            ui.vertical(|ui| {
+                if ui
+                    .checkbox(
+                        &mut self.settings.lsp_enabled,
+                        "Start language servers on launch",
+                    )
+                    .on_hover_text(
+                        "When enabled, Dirigent spawns the configured language servers for code \
+                         intelligence (hover, go-to-definition, diagnostics).",
+                    )
+                    .changed()
+                {
+                    if self.settings.lsp_enabled {
+                        let result = self.lsp.start_servers(&self.settings.lsp_servers);
+                        self.log_lsp_error(result);
+                    } else {
+                        self.lsp.stop_all();
+                    }
+                }
+                let running = self.lsp.running_servers().len();
+                caption(
+                    ui,
+                    &self.semantic,
+                    format!("Starts or stops the servers immediately. {running} running."),
+                );
+            });
+            ui.end_row();
+        });
+    }
+
+    fn render_lsp_server_cards(&mut self, ui: &mut egui::Ui) -> LspCardActions {
         let card_width = ui.available_width();
         let mut actions = LspCardActions::default();
         let num_servers = self.settings.lsp_servers.len();
         for i in 0..num_servers {
-            self.render_lsp_server_card(ui, i, card_width, fs, &mut actions);
+            self.render_lsp_server_card(ui, i, card_width, &mut actions);
             ui.add_space(SPACE_XS);
         }
         actions
@@ -134,7 +163,6 @@ impl DirigentApp {
         ui: &mut egui::Ui,
         i: usize,
         card_width: f32,
-        fs: f32,
         actions: &mut LspCardActions,
     ) {
         let running_servers = self.lsp.running_servers();
@@ -156,7 +184,7 @@ impl DirigentApp {
 
         frame.show(ui, |ui| {
             ui.set_width(card_width - SPACE_MD - 20.0);
-            self.render_lsp_server_header_row(ui, i, &status, fs, actions);
+            self.render_lsp_server_header_row(ui, i, &status, actions);
             if let Some(ref err) = server_error {
                 ui.add_space(SPACE_XS);
                 ui.label(egui::RichText::new(err).small().color(self.semantic.danger));
@@ -171,7 +199,6 @@ impl DirigentApp {
         ui: &mut egui::Ui,
         i: usize,
         status: &LspServerStatus,
-        fs: f32,
         actions: &mut LspCardActions,
     ) {
         ui.horizontal(|ui| {
@@ -183,7 +210,7 @@ impl DirigentApp {
             );
             self.render_lsp_server_status(ui, status);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.render_lsp_server_action_buttons(ui, i, status, fs, actions);
+                self.render_lsp_server_action_buttons(ui, i, status, actions);
             });
         });
     }
@@ -216,11 +243,10 @@ impl DirigentApp {
         ui: &mut egui::Ui,
         i: usize,
         status: &LspServerStatus,
-        fs: f32,
         actions: &mut LspCardActions,
     ) {
         if ui
-            .small_button(icon("\u{1F5D1}", fs))
+            .small_button("\u{2715}")
             .on_hover_text("Remove this server")
             .clicked()
         {
@@ -309,13 +335,14 @@ impl DirigentApp {
                     match shlex::split(&args_str) {
                         Some(parsed) => {
                             self.settings.lsp_servers[i].args = parsed;
-                            self.lsp_args_parse_warnings
+                            self.settings_page
+                                .lsp_args_parse_warnings
                                 .remove(&self.settings.lsp_servers[i].id);
                         }
                         None => {
                             self.settings.lsp_servers[i].args =
                                 args_str.split_whitespace().map(|s| s.to_string()).collect();
-                            self.lsp_args_parse_warnings.insert(
+                            self.settings_page.lsp_args_parse_warnings.insert(
                                 self.settings.lsp_servers[i].id.clone(),
                                 "Malformed quoting in arguments".to_string(),
                             );
@@ -323,6 +350,7 @@ impl DirigentApp {
                     }
                 }
                 if let Some(warning) = self
+                    .settings_page
                     .lsp_args_parse_warnings
                     .get(&self.settings.lsp_servers[i].id)
                 {
@@ -330,7 +358,7 @@ impl DirigentApp {
                     ui.label("");
                     ui.label(
                         egui::RichText::new(format!("\u{26A0} {}", warning))
-                            .color(egui::Color32::from_rgb(255, 180, 0))
+                            .color(self.semantic.warning)
                             .small(),
                     );
                 }
@@ -360,7 +388,7 @@ impl DirigentApp {
             let id = self.settings.lsp_servers[idx].id.clone();
             self.lsp.stop_server(&id);
             self.lsp.failed_servers.remove(&id);
-            self.lsp_args_parse_warnings.remove(&id);
+            self.settings_page.lsp_args_parse_warnings.remove(&id);
             self.settings.lsp_servers.remove(idx);
         }
         if let Some(id) = actions.stop_id {
@@ -388,27 +416,6 @@ impl DirigentApp {
                 self.set_status_message(format!("Created install cue for {} (#{cue_id})", name));
             }
         }
-    }
-
-    fn render_lsp_language_init(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(SPACE_SM);
-        ui.horizontal(|ui| {
-            ui.label("Language:");
-            egui::ComboBox::from_id_salt("lsp_init_language")
-                .selected_text(self.lsp_init_language.label())
-                .show_ui(ui, |ui| {
-                    for lang in LspLanguage::all() {
-                        ui.selectable_value(&mut self.lsp_init_language, *lang, lang.label());
-                    }
-                });
-            if ui.button("Initialize").clicked() {
-                self.settings.lsp_servers = lsp_servers_for_language(self.lsp_init_language);
-                if self.settings.lsp_enabled {
-                    let result = self.lsp.reconcile(&self.settings.lsp_servers);
-                    self.log_lsp_error(result);
-                }
-            }
-        });
     }
 
     fn render_lsp_status_log(&self, ui: &mut egui::Ui) {

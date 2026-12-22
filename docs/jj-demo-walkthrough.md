@@ -11,7 +11,7 @@ doesn't match, it's a bug in Dirigent's jj support.
 
 - Dirigent installed and running
 - Node.js 18+ installed
-- jj configured in Dirigent (Settings > VCS Backend > jj)
+- jj configured in Dirigent (Settings > Version Control > Backend > jj)
 
 ---
 
@@ -38,7 +38,7 @@ mkdir ~/jj-hello-demo
 
 **Click:** Settings (gear icon)
 
-**Navigate to:** VCS Backend
+**Navigate to:** Version Control → Backend
 
 **Select:** jj
 

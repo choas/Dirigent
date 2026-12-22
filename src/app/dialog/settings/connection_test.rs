@@ -1,4 +1,4 @@
-//! "Test Connection" in Settings → General: sends a one-word prompt through the
+//! "Test Connection" on the Provider page: sends a one-word prompt through the
 //! selected CLI provider, using the unsaved settings on screen, and checks that
 //! a non-empty reply comes back.
 
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::row::render_test_outcome;
 use crate::app::DirigentApp;
 use crate::app::types::ConnectionTest;
 use crate::settings::{CliProvider, Settings};
@@ -19,12 +20,12 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 const REPLY_PREVIEW_CHARS: usize = 60;
 
 impl DirigentApp {
-    pub(super) fn render_connection_test_row(&mut self, ui: &mut egui::Ui) {
-        self.poll_connection_test();
-        ui.label("Connection:");
+    /// The button, the spinner while a probe runs, and the last outcome.
+    pub(super) fn render_connection_test_controls(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let provider = self.settings.cli_provider.clone();
             match self
+                .settings_page
                 .connection_test
                 .as_ref()
                 .filter(|test| test.provider == provider)
@@ -39,7 +40,7 @@ impl DirigentApp {
                         .weak(),
                     );
                     if ui.small_button("Cancel").clicked() {
-                        self.connection_test = None;
+                        self.settings_page.connection_test = None;
                     }
                     ui.ctx().request_repaint_after(Duration::from_millis(500));
                 }
@@ -58,37 +59,11 @@ impl DirigentApp {
                         self.start_connection_test();
                     }
                     if let Some((result, elapsed)) = label {
-                        self.render_connection_test_outcome(ui, &result, elapsed);
+                        render_test_outcome(ui, &self.semantic, &result, elapsed);
                     }
                 }
             }
         });
-        ui.end_row();
-    }
-
-    fn render_connection_test_outcome(
-        &self,
-        ui: &mut egui::Ui,
-        result: &Result<String, String>,
-        elapsed: Duration,
-    ) {
-        let secs = elapsed.as_secs_f32();
-        match result {
-            Ok(reply) => {
-                ui.label(
-                    egui::RichText::new(format!("\u{2713} {} ({secs:.1}s)", reply_preview(reply)))
-                        .color(self.semantic.success),
-                )
-                .on_hover_text(reply);
-            }
-            Err(err) => {
-                ui.label(
-                    egui::RichText::new(format!("\u{2717} {}", reply_preview(err)))
-                        .color(self.semantic.danger),
-                )
-                .on_hover_text(err);
-            }
-        }
     }
 
     fn start_connection_test(&mut self) {
@@ -109,7 +84,7 @@ impl DirigentApp {
                 }
             });
         }
-        self.connection_test = Some(ConnectionTest {
+        self.settings_page.connection_test = Some(ConnectionTest {
             provider,
             started: Instant::now(),
             rx,
@@ -118,8 +93,8 @@ impl DirigentApp {
         });
     }
 
-    fn poll_connection_test(&mut self) {
-        let Some(test) = self.connection_test.as_mut() else {
+    pub(super) fn poll_connection_test(&mut self) {
+        let Some(test) = self.settings_page.connection_test.as_mut() else {
             return;
         };
         if test.outcome.is_some() {
@@ -207,7 +182,7 @@ fn without_run_scripts(settings: &Settings, provider: &CliProvider) -> Settings 
 }
 
 /// First line of `text`, shortened to fit next to the button.
-fn reply_preview(text: &str) -> String {
+pub(super) fn reply_preview(text: &str) -> String {
     let first_line = text.lines().next().unwrap_or_default().trim();
     let mut preview: String = first_line.chars().take(REPLY_PREVIEW_CHARS).collect();
     if first_line.chars().count() > REPLY_PREVIEW_CHARS || text.lines().nth(1).is_some() {

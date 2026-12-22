@@ -72,7 +72,7 @@ When you run a cue through the Dirigent GUI using the Claude provider, the MCP s
 
 When all three conditions are met, Dirigent writes a temporary `mcp-config.json` to `.Dirigent/` and passes `--mcp-config` to the Claude CLI automatically.
 
-**Settings fields** (in Dirigent GUI > Settings):
+**Settings fields** (**Settings > Runs > Dirigent MCP** in the Dirigent GUI):
 
 | Field | Description | Default |
 |---|---|---|

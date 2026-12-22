@@ -1,9 +1,13 @@
+//! The Sources page: one card per external cue source.
+
 use eframe::egui;
 use std::path::Path;
 use std::sync::mpsc;
 
+use super::SettingsActions;
+use super::row::empty_hint;
 use crate::app::{DirigentApp, SPACE_MD, SPACE_SM, icon};
-use crate::settings::{NotionPageType, SourceConfig, SourceKind};
+use crate::settings::{NotionPageType, SemanticColors, SourceConfig, SourceKind};
 
 fn notion_type_icon(object_type: &str) -> &'static str {
     if object_type == "database" {
@@ -28,10 +32,11 @@ fn source_text_field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &
 /// Render a labeled password field row in a grid for an auth token/key.
 ///
 /// When the field is empty but `env_var` resolves to a value in the
-/// environment or `.env`, a green check mark is shown after the field to
-/// signal the token will be picked up automatically.
+/// environment or `.env`, a check mark is shown after the field to signal
+/// the token will be picked up automatically. Typed values are session-only.
 fn source_password_field(
     ui: &mut egui::Ui,
+    semantic: &SemanticColors,
     label: &str,
     value: &mut String,
     hint: &str,
@@ -46,9 +51,10 @@ fn source_password_field(
                 .hint_text(hint)
                 .password(true)
                 .font(egui::TextStyle::Monospace),
-        );
+        )
+        .on_hover_text("Not saved to settings.json; put it in the environment or .env to keep it.");
         if value.is_empty() && crate::sources::env_token_available(project_root, env_var) {
-            ui.label(egui::RichText::new("\u{2714}").color(egui::Color32::from_rgb(76, 175, 80)))
+            ui.label(egui::RichText::new("\u{2714}").color(semantic.success))
                 .on_hover_text(format!("{env_var} found in the environment"));
         }
     });
@@ -56,51 +62,26 @@ fn source_password_field(
 }
 
 impl DirigentApp {
-    pub(in crate::app) fn render_settings_sources_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        fs: f32,
-        fetch_idx: &mut Option<usize>,
-    ) {
-        let summary = format!(
-            "{}/{}",
-            self.settings.sources.iter().filter(|s| s.enabled).count(),
-            self.settings.sources.len()
-        );
-        self.sources_expanded = super::collapsible_section_header(
-            ui,
-            self.sources_expanded,
-            "Sources",
-            &summary,
-            fs,
-            self.semantic.secondary_text,
-            |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("+ Add Source").clicked() {
-                        self.settings.sources.push(SourceConfig::default());
-                    }
-                });
-            },
-        );
-
-        if self.sources_expanded {
-            self.render_settings_sources_list(ui, fs, fetch_idx);
-        }
+    pub(super) fn render_sources_toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.small_button("+ Add Source").clicked() {
+                self.settings.sources.push(SourceConfig::default());
+            }
+        });
     }
 
-    fn render_settings_sources_list(
+    pub(super) fn render_settings_sources(
         &mut self,
         ui: &mut egui::Ui,
         fs: f32,
-        fetch_idx: &mut Option<usize>,
+        actions: &mut SettingsActions,
     ) {
-        ui.add_space(SPACE_SM);
-
         if self.settings.sources.is_empty() {
-            ui.label(
-                egui::RichText::new("No sources configured. Add a source to pull cues from GitHub Issues, Trello, Asana, SonarQube, Sentry, Notion, MCP, or custom commands.")
-                    .italics()
-                    .color(self.semantic.tertiary_text),
+            empty_hint(
+                ui,
+                &self.semantic,
+                "No sources configured. Add a source to pull cues from GitHub Issues, Trello, \
+                 Asana, SonarQube, Sentry, Notion, MCP, or custom commands.",
             );
         }
 
@@ -108,7 +89,7 @@ impl DirigentApp {
         let num_sources = self.settings.sources.len();
 
         for i in 0..num_sources {
-            self.render_settings_source_card(ui, i, fs, &mut remove_idx, fetch_idx);
+            self.render_settings_source_card(ui, i, fs, &mut remove_idx, actions);
             ui.add_space(SPACE_SM);
         }
 
@@ -123,7 +104,7 @@ impl DirigentApp {
         i: usize,
         fs: f32,
         remove_idx: &mut Option<usize>,
-        fetch_idx: &mut Option<usize>,
+        actions: &mut SettingsActions,
     ) {
         self.semantic.card_frame().show(ui, |ui| {
             // Header: name + enabled + delete
@@ -153,8 +134,12 @@ impl DirigentApp {
             self.render_settings_source_fields(ui, i);
 
             ui.horizontal(|ui| {
-                if ui.small_button("Fetch Now").clicked() {
-                    *fetch_idx = Some(i);
+                if ui
+                    .small_button("Fetch Now")
+                    .on_hover_text("Fetch with the values above, unsaved edits included")
+                    .clicked()
+                {
+                    actions.fetch_source = Some(i);
                 }
                 if ui
                     .small_button("Curl")
@@ -169,28 +154,24 @@ impl DirigentApp {
                     );
                     ui.ctx().copy_text(cmd);
                 }
+                self.render_source_fetch_status(ui, i);
             });
-
-            self.render_source_fetch_status(ui, i);
         });
     }
 
-    /// Show the result of the most recent manual "Fetch Now" for source `i`,
-    /// in green for success or red for an error message.
+    /// Show the result of the most recent manual "Fetch Now" for source `i`.
     fn render_source_fetch_status(&self, ui: &mut egui::Ui, i: usize) {
         let in_flight = self
             .source_fetch_rx
             .as_ref()
             .is_some_and(|(idx, _)| *idx == i);
         if in_flight {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(
-                    egui::RichText::new("Fetching\u{2026}")
-                        .small()
-                        .color(self.semantic.tertiary_text),
-                );
-            });
+            ui.spinner();
+            ui.label(
+                egui::RichText::new("Fetching\u{2026}")
+                    .small()
+                    .color(self.semantic.tertiary_text),
+            );
             return;
         }
 
@@ -200,10 +181,10 @@ impl DirigentApp {
         let (text, color) = match status {
             Ok(0) => ("Fetched 0 items".to_string(), self.semantic.tertiary_text),
             Ok(n) => (
-                format!("Fetched {} item(s)", n),
-                egui::Color32::from_rgb(60, 160, 60),
+                format!("\u{2713} Fetched {} item(s)", n),
+                self.semantic.success,
             ),
-            Err(e) => (e.clone(), egui::Color32::from_rgb(220, 50, 50)),
+            Err(e) => (format!("\u{2717} {e}"), self.semantic.danger),
         };
         ui.label(egui::RichText::new(text).small().color(color));
     }
@@ -298,6 +279,7 @@ impl DirigentApp {
     fn render_source_slack_fields(&mut self, ui: &mut egui::Ui, i: usize) {
         source_password_field(
             ui,
+            &self.semantic,
             "Bot Token:",
             &mut self.settings.sources[i].token,
             "from env SLACK_BOT_TOKEN or .env",
@@ -330,6 +312,7 @@ impl DirigentApp {
         );
         source_password_field(
             ui,
+            &self.semantic,
             "Token:",
             &mut self.settings.sources[i].token,
             "from env SONAR_TOKEN or .env",
@@ -341,6 +324,7 @@ impl DirigentApp {
     fn render_source_trello_fields(&mut self, ui: &mut egui::Ui, i: usize) {
         source_password_field(
             ui,
+            &self.semantic,
             "API Key:",
             &mut self.settings.sources[i].api_key,
             "from env TRELLO_API_KEY or .env",
@@ -349,6 +333,7 @@ impl DirigentApp {
         );
         source_password_field(
             ui,
+            &self.semantic,
             "Token:",
             &mut self.settings.sources[i].token,
             "from env TRELLO_TOKEN or .env",
@@ -374,6 +359,7 @@ impl DirigentApp {
     fn render_source_asana_fields(&mut self, ui: &mut egui::Ui, i: usize) {
         source_password_field(
             ui,
+            &self.semantic,
             "Token:",
             &mut self.settings.sources[i].token,
             "from env ASANA_TOKEN or .env",
@@ -413,6 +399,7 @@ impl DirigentApp {
         );
         source_password_field(
             ui,
+            &self.semantic,
             "Auth Token:",
             &mut self.settings.sources[i].token,
             "from env SENTRY_AUTH_TOKEN or .env",
@@ -424,6 +411,7 @@ impl DirigentApp {
     fn render_source_notion_fields(&mut self, ui: &mut egui::Ui, i: usize) {
         source_password_field(
             ui,
+            &self.semantic,
             "Token:",
             &mut self.settings.sources[i].token,
             "from env NOTION_TOKEN or .env",
@@ -478,11 +466,7 @@ impl DirigentApp {
 
         if let Some(err) = self.notion_objects_error.get(&i) {
             ui.label("");
-            ui.label(
-                egui::RichText::new(err)
-                    .small()
-                    .color(egui::Color32::from_rgb(220, 50, 50)),
-            );
+            ui.label(egui::RichText::new(err).small().color(self.semantic.danger));
             ui.end_row();
         }
     }

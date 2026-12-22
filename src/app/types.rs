@@ -37,7 +37,7 @@ pub(super) struct TabReloadResult {
 }
 
 /// A Settings "Test Connection" probe of one CLI provider.
-pub(super) struct ConnectionTest {
+pub(crate) struct ConnectionTest {
     pub(super) provider: CliProvider,
     pub(super) started: Instant,
     pub(super) rx: mpsc::Receiver<Result<String, String>>,

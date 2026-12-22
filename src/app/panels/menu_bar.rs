@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use super::super::{DialogId, DirigentApp, SPACE_MD, SPACE_SM, SPACE_XS};
+use super::super::{DialogId, DirigentApp, SPACE_MD, SPACE_SM, SPACE_XS, SettingsCategory};
 use crate::agents::{AgentKind, AgentStatus};
 use crate::settings::{SemanticColors, SshServer, VcsBackend};
 
@@ -78,10 +78,9 @@ impl DirigentApp {
                 ui.close();
             }
             ui.separator();
-            if ui.button("Settings...").clicked() {
-                self.dismiss_central_overlays();
-                self.reload_settings_from_disk();
-                self.dialogs.open(DialogId::Settings);
+            if ui.button("Settings...  \u{2318},").clicked() {
+                let category = self.settings_page.category;
+                self.open_settings(category);
                 ui.close();
             }
             ui.separator();
@@ -456,10 +455,7 @@ impl DirigentApp {
 
             ui.separator();
             if ui.button("Settings...").clicked() {
-                self.dismiss_central_overlays();
-                self.reload_settings_from_disk();
-                self.dialogs.open(DialogId::Settings);
-                self.agents_expanded = true;
+                self.open_settings(SettingsCategory::Agents);
                 ui.close();
             }
         });
@@ -473,10 +469,7 @@ impl DirigentApp {
         );
         ui.separator();
         if ui.button("Open Settings...").clicked() {
-            self.dismiss_central_overlays();
-            self.reload_settings_from_disk();
-            self.dialogs.open(DialogId::Settings);
-            self.agents_expanded = true;
+            self.open_settings(SettingsCategory::Agents);
             ui.close();
         }
     }
@@ -602,10 +595,7 @@ impl DirigentApp {
     }
 
     fn open_ssh_settings_from_menu(&mut self, ui: &mut egui::Ui) {
-        self.dismiss_central_overlays();
-        self.reload_settings_from_disk();
-        self.dialogs.open(DialogId::Settings);
-        self.ssh_expanded = true;
+        self.open_settings(SettingsCategory::Ssh);
         ui.close();
     }
 

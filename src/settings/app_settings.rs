@@ -378,7 +378,75 @@ pub(crate) struct ProviderFields<'a> {
     pub post_run_script: &'a str,
 }
 
+/// Mutable twin of [`ProviderFields`], so the settings page renders every
+/// provider through one panel. `model` is `None` for ACP: the agent picks.
+pub(crate) struct ProviderFieldsMut<'a> {
+    pub model: Option<&'a mut String>,
+    pub cli_path: &'a mut String,
+    pub extra_args: &'a mut String,
+    pub env_vars: &'a mut String,
+    pub pre_run_script: &'a mut String,
+    pub post_run_script: &'a mut String,
+}
+
 impl Settings {
+    /// The settings as they are persisted, as canonical JSON, with the
+    /// in-memory-only `recent_repos` blanked. Two configurations with equal
+    /// `persisted_json` write the same file; the settings page derives its
+    /// dirty state from it and `reload_settings_from_disk` skips no-op reloads.
+    pub(crate) fn persisted_json(&self) -> String {
+        let mut cmp = self.clone();
+        cmp.recent_repos = Vec::new();
+        serde_json::to_string(&cmp).unwrap_or_default()
+    }
+
+    /// Mutable access to the provider-specific fields, see [`Self::provider_fields`].
+    pub(crate) fn provider_fields_mut(&mut self, provider: &CliProvider) -> ProviderFieldsMut<'_> {
+        match provider {
+            // Herdr runs Claude Code itself, so it edits Claude's fields.
+            CliProvider::Claude | CliProvider::Herdr => ProviderFieldsMut {
+                model: Some(&mut self.claude_model),
+                cli_path: &mut self.claude_cli_path,
+                extra_args: &mut self.claude_extra_args,
+                env_vars: &mut self.claude_env_vars,
+                pre_run_script: &mut self.claude_pre_run_script,
+                post_run_script: &mut self.claude_post_run_script,
+            },
+            CliProvider::OpenCode => ProviderFieldsMut {
+                model: Some(&mut self.opencode_model),
+                cli_path: &mut self.opencode_cli_path,
+                extra_args: &mut self.opencode_extra_args,
+                env_vars: &mut self.opencode_env_vars,
+                pre_run_script: &mut self.opencode_pre_run_script,
+                post_run_script: &mut self.opencode_post_run_script,
+            },
+            CliProvider::Gemini => ProviderFieldsMut {
+                model: Some(&mut self.gemini_model),
+                cli_path: &mut self.gemini_cli_path,
+                extra_args: &mut self.gemini_extra_args,
+                env_vars: &mut self.gemini_env_vars,
+                pre_run_script: &mut self.gemini_pre_run_script,
+                post_run_script: &mut self.gemini_post_run_script,
+            },
+            CliProvider::Codex => ProviderFieldsMut {
+                model: Some(&mut self.codex_model),
+                cli_path: &mut self.codex_cli_path,
+                extra_args: &mut self.codex_extra_args,
+                env_vars: &mut self.codex_env_vars,
+                pre_run_script: &mut self.codex_pre_run_script,
+                post_run_script: &mut self.codex_post_run_script,
+            },
+            CliProvider::Acp => ProviderFieldsMut {
+                model: None,
+                cli_path: &mut self.acp_cli_path,
+                extra_args: &mut self.acp_extra_args,
+                env_vars: &mut self.acp_env_vars,
+                pre_run_script: &mut self.acp_pre_run_script,
+                post_run_script: &mut self.acp_post_run_script,
+            },
+        }
+    }
+
     /// The trust level to apply to this configuration's pre/post-run hook
     /// scripts. Single source for all four backends.
     pub(crate) fn hook_trust(&self) -> crate::ai_backend::HookScriptTrust {

@@ -4,7 +4,7 @@ What's possible with Dirigent's Git integration: AI-assisted commit splitting, h
 
 The flagship capability: Dirigent can untangle a messy working tree into clean, per-feature commits — the AI proposes the grouping, and you confirm every commit. Around that, this covers hunk-level staging, partial (per-hunk) commits, cross-branch change-set review, worktree robustness, and folder comparison.
 
-Most of these features require a **Git** repository (jj has no staging area, so jj repos fall back to whole-file behavior or hide the affordance) and a configured **coding-agent CLI** (Settings > provider) for the change-set grouping.
+Most of these features require a **Git** repository (jj has no staging area, so jj repos fall back to whole-file behavior or hide the affordance) and a configured **coding-agent CLI** (Settings > Provider) for the change-set grouping.
 
 ---
 

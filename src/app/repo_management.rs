@@ -76,6 +76,12 @@ impl DirigentApp {
         let settings_warning = settings_load.warning;
         self.declined_trust_hash = None;
         self.settings.recent_repos = recent_repos;
+        // A settings session belongs to one project: drop the old baseline
+        // and, if the page stays open, take a fresh one for this project.
+        self.end_settings_session();
+        if self.dialogs.is_open(super::DialogId::Settings) {
+            self.open_settings(self.settings_page.category);
+        }
         self.ensure_jj_colocated();
 
         self.reload_cues();
