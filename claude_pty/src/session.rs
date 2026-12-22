@@ -649,14 +649,12 @@ fn is_divider(line: &str) -> bool {
     // chat region from the input box — otherwise the table's top border ends
     // the chat region and the whole table is truncated out of the transcript.
     // The genuine divider is a plain rule of `─` (optionally with a
-    // `· /command` suffix); it never contains box corners, junctions, or
+    // `· /command` suffix); it never contains any other box-drawing glyph
+    // (U+2500 to U+257F), such as square or rounded corners, junctions or
     // vertical bars.
-    if t.chars().any(|c| {
-        matches!(
-            c,
-            '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼' | '│'
-        )
-    }) {
+    if t.chars()
+        .any(|c| c != '─' && ('\u{2500}'..='\u{257F}').contains(&c))
+    {
         return false;
     }
     let dash_count = t.chars().filter(|c| *c == '─').count();
@@ -1628,8 +1626,20 @@ mod tests {
             "table bottom border must not be a divider"
         );
         assert!(!is_divider(&mid), "table mid rule must not be a divider");
-        // The genuine input-box divider is still recognized.
+        // So are rounded, heavy and double-line corners.
+        for (left, rule, right) in [
+            ('╭', '─', '╮'),
+            ('╰', '─', '╯'),
+            ('┏', '─', '┓'),
+            ('╞', '─', '╡'),
+        ] {
+            let border = format!("{left}{}{right}", rule.to_string().repeat(82));
+            assert!(!is_divider(&border), "{left}…{right} must not be a divider");
+        }
+        // The genuine input-box divider is still recognized, also with its
+        // command suffix.
         assert!(is_divider(&"─".repeat(48)));
+        assert!(is_divider(&format!("{} · /effort", "─".repeat(80))));
     }
 
     #[test]
