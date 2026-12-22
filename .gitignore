@@ -14,6 +14,7 @@ sonar-report-*.md
 sonar-fix-*.md
 __pycache__/
 Screenshot*
+!src/**/screenshot.rs
 code_review_prompts.md
 desert_dino.png
 openspec
