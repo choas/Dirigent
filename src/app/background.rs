@@ -1,14 +1,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui;
 
 use super::symbols;
-use super::{
-    DirigentApp, ELAPSED_REPAINT, FS_RESCAN_DEBOUNCE, LOG_SYNC_INTERVAL, REPAINT_FAST, REPAINT_SLOW,
-};
+use super::{DirigentApp, ELAPSED_REPAINT, FS_RESCAN_DEBOUNCE, LOG_SYNC_INTERVAL, REPAINT_SLOW};
 use crate::settings;
 
 /// Beyond this many buffered rename paths, pairing old and new names is
@@ -96,21 +95,23 @@ impl DirigentApp {
 
     /// Handle filesystem changes: rescan file tree, reload tabs, trigger agents.
     pub(super) fn handle_fs_changes(&mut self) {
-        // Poll for background git status results
-        if let Ok((root, dirty_files, ahead)) = self.git_status_rx.try_recv()
-            && root == self.project_root
-        {
-            self.git.dirty_files = dirty_files;
+        // Apply background VCS refreshes (see `spawn_git_refresh`); a result
+        // for a project we have since switched away from is dropped.
+        while let Ok(refresh) = self.git_status_rx.try_recv() {
+            if refresh.root != self.project_root || refresh.seq < self.git_refresh_applied {
+                continue;
+            }
+            self.git_refresh_applied = refresh.seq;
+            self.git.dirty_files = refresh.dirty_files;
             self.git
                 .selected_files
                 .retain(|f| self.git.dirty_files.contains_key(f));
             self.git.recompute_dirty_dirs(&self.project_root);
-            self.git.ahead_of_remote = ahead;
-            self.git.diff_lines = super::vcs_dispatch::compute_diff_lines(
-                &self.settings.vcs_backend,
-                &self.settings.jj_cli_path,
-                &self.project_root,
-            );
+            self.git.ahead_of_remote = refresh.ahead_of_remote;
+            self.git.diff_lines = refresh.diff_lines;
+            if let Some(worktrees) = refresh.worktrees {
+                self.git.worktrees = worktrees;
+            }
         }
 
         // Poll for async PR detection result
@@ -132,21 +133,7 @@ impl DirigentApp {
         self.fs_changed.store(false, Ordering::Relaxed);
         self.last_fs_rescan = std::time::Instant::now();
         self.reload_file_tree();
-        self.git.dirty_files = super::vcs_dispatch::get_dirty_files(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
-        self.git.diff_lines = super::vcs_dispatch::compute_diff_lines(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
-        self.git.ahead_of_remote = super::vcs_dispatch::get_ahead_of_remote(
-            &self.settings.vcs_backend,
-            &self.settings.jj_cli_path,
-            &self.project_root,
-        );
+        self.spawn_git_refresh(false);
         // While the settings page is being edited, an external change is
         // surfaced on the page ("changed on disk") instead of replacing the
         // user's unsaved edits.
@@ -159,6 +146,46 @@ impl DirigentApp {
         self.reload_open_tabs();
         self.inbox_files = self.scan_and_filter_inbox();
         self.trigger_agents_for(&crate::agents::AgentTrigger::OnFileChange, None, "");
+    }
+
+    /// Recompute dirty files, the ahead-of-remote count and the changed-line
+    /// map on a background thread. `git status` plus a `git diff` subprocess
+    /// take tens of milliseconds even on a small repository, which used to
+    /// stall the frame on every debounced file change. The result arrives
+    /// through `git_status_rx` and is applied in [`Self::handle_fs_changes`].
+    pub(super) fn spawn_git_refresh(&self, with_worktrees: bool) {
+        let root = self.project_root.clone();
+        let backend = self.settings.vcs_backend.clone();
+        let jj_path = self.settings.jj_cli_path.clone();
+        let tx = self.git_status_tx.clone();
+        let ctx = Arc::clone(&self.egui_ctx);
+        let seq = self.git_refresh_seq.get() + 1;
+        self.git_refresh_seq.set(seq);
+        std::thread::spawn(move || {
+            let worktrees = with_worktrees.then(|| match backend {
+                crate::settings::VcsBackend::Jj => {
+                    crate::jj::jj_list_workspaces(&root, &jj_path).unwrap_or_default()
+                }
+                crate::settings::VcsBackend::Git => {
+                    crate::git::list_worktrees(&root).unwrap_or_default()
+                }
+            });
+            let refresh = super::GitRefresh {
+                seq,
+                dirty_files: super::vcs_dispatch::get_dirty_files(&backend, &jj_path, &root),
+                diff_lines: super::vcs_dispatch::compute_diff_lines(&backend, &jj_path, &root),
+                ahead_of_remote: super::vcs_dispatch::get_ahead_of_remote(
+                    &backend, &jj_path, &root,
+                ),
+                worktrees,
+                root,
+            };
+            if tx.send(refresh).is_ok()
+                && let Some(ctx) = ctx.get()
+            {
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Reload all open tabs from disk, notify LSP for changed files, and refresh
@@ -442,15 +469,11 @@ impl DirigentApp {
 
     /// Schedule repaint intervals based on current application state.
     pub(super) fn schedule_repaints(&self, ctx: &egui::Context) {
+        // While a run is active the worker thread wakes the UI for new output
+        // and for the result (see `spawn_provider_thread`); the slow tick only
+        // keeps elapsed labels and panic reaping current.
         let has_running = self.cached_has_running_cue;
-        if has_running {
-            let interval = if self.claude.show_log.is_some() {
-                REPAINT_FAST
-            } else {
-                REPAINT_SLOW
-            };
-            ctx.request_repaint_after(interval);
-        } else if !self.run_queue.is_empty() {
+        if has_running || !self.run_queue.is_empty() {
             ctx.request_repaint_after(REPAINT_SLOW);
         } else if self.fs_changed.load(Ordering::Relaxed) {
             ctx.request_repaint_after(FS_RESCAN_DEBOUNCE);

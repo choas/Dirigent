@@ -1,4 +1,7 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::app_settings::Settings;
 use super::commands::default_commands;
@@ -18,6 +21,56 @@ use super::trust;
 /// and executable, so a stale stored path resolves to `None` instead of being
 /// blindly spawned.
 pub(crate) fn resolve_in_path(name: &str) -> Option<String> {
+    let cache = RESOLVE_CACHE.get_or_init(Default::default);
+    if let Ok(cache) = cache.lock()
+        && let Some(entry) = cache.get(name)
+    {
+        match &entry.result {
+            // A found binary stays valid as long as it is still there.
+            Some(path) if Path::new(path).is_file() => return Some(path.clone()),
+            // A miss is re-probed only every so often: the user may have just
+            // installed the tool, but every probe costs a login shell.
+            None if entry.probed_at.elapsed() < RESOLVE_MISS_TTL => return None,
+            _ => {}
+        }
+    }
+    let result = resolve_in_path_uncached(name);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(
+            name.to_string(),
+            ResolvedPath {
+                probed_at: Instant::now(),
+                result: result.clone(),
+            },
+        );
+    }
+    result
+}
+
+struct ResolvedPath {
+    probed_at: Instant,
+    result: Option<String>,
+}
+
+/// Forget memoised probe results, so a benchmark can measure a cold start.
+#[cfg(test)]
+pub(crate) fn clear_resolve_cache() {
+    if let Some(cache) = RESOLVE_CACHE.get()
+        && let Ok(mut cache) = cache.lock()
+    {
+        cache.clear();
+    }
+}
+
+/// Memoised [`resolve_in_path`] results. Each probe spawns a login shell
+/// (`zsh -l -c which …`, tens of milliseconds) and settings are re-loaded on
+/// every debounced file-system change, so without this cache a handful of
+/// uninstalled CLIs cost a few hundred milliseconds of UI stall per save.
+static RESOLVE_CACHE: OnceLock<Mutex<HashMap<String, ResolvedPath>>> = OnceLock::new();
+/// How long a "not found" answer is trusted before probing again.
+const RESOLVE_MISS_TTL: Duration = Duration::from_secs(60);
+
+fn resolve_in_path_uncached(name: &str) -> Option<String> {
     // Reject names with shell metacharacters to prevent command injection.
     // `name` may originate from deserialized settings.json which could be
     // attacker-controlled (e.g. a malicious .Dirigent/settings.json in a repo).
@@ -33,6 +86,15 @@ pub(crate) fn resolve_in_path(name: &str) -> Option<String> {
         })
     {
         return None;
+    }
+
+    // 0. The process's own PATH, without spawning anything. This is the PATH
+    //    the user launched Dirigent with (a terminal), or the minimal Finder
+    //    PATH, in which case the login shell below finds the rest.
+    if let Ok(found) = which::which(name)
+        && found.is_file()
+    {
+        return Some(found.to_string_lossy().into_owned());
     }
 
     // 1. Login shell

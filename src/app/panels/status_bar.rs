@@ -331,14 +331,15 @@ impl DirigentApp {
             || self.git.pr.notify_op.in_flight()
             || self.git.move_to_branch_op.in_flight();
         let expired = !busy
-            && matches!(&self.status_message, Some((_, when)) if when.elapsed().as_secs() >= 6);
+            && matches!(&self.status_message, Some((_, when)) if when.elapsed().as_secs_f32() >= STATUS_VISIBLE_SECS + STATUS_FADE_SECS);
         if expired {
             self.status_message = None;
         }
         if let Some((ref msg, ref when)) = self.status_message {
             let elapsed = when.elapsed().as_secs_f32();
-            let alpha = if elapsed > 4.0 {
-                ((6.0 - elapsed) / 2.0).clamp(0.0, 1.0)
+            let alpha = if elapsed > STATUS_VISIBLE_SECS {
+                ((STATUS_VISIBLE_SECS + STATUS_FADE_SECS - elapsed) / STATUS_FADE_SECS)
+                    .clamp(0.0, 1.0)
             } else {
                 1.0
             };
@@ -357,9 +358,24 @@ impl DirigentApp {
             if resp.clicked() {
                 ui.ctx().copy_text(msg.clone());
             }
-            if elapsed > 4.0 {
-                ctx.request_repaint();
+            if elapsed < STATUS_VISIBLE_SECS {
+                // Nothing else may be repainting an idle app: wake up exactly
+                // when the fade is due instead of relying on the next event.
+                ctx.request_repaint_after(std::time::Duration::from_secs_f32(
+                    STATUS_VISIBLE_SECS - elapsed,
+                ));
+            } else if elapsed < STATUS_VISIBLE_SECS + STATUS_FADE_SECS {
+                // Fade in steps: about 16 repaints per second after egui's
+                // predicted-frame-time compensation, not one per vsync.
+                ctx.request_repaint_after(STATUS_FADE_STEP);
             }
         }
     }
 }
+
+/// How long a status message stays fully visible before it starts to fade.
+const STATUS_VISIBLE_SECS: f32 = 4.0;
+/// Duration of the fade-out that follows.
+const STATUS_FADE_SECS: f32 = 2.0;
+/// Repaint interval requested while fading.
+const STATUS_FADE_STEP: std::time::Duration = std::time::Duration::from_millis(80);

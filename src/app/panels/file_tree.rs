@@ -222,11 +222,15 @@ impl DirigentApp {
         let accent = self.semantic.accent;
         let outline_resp = outline_header.show(ui, |ui| {
             let mut scroll_to: Option<usize> = None;
+            // Rows are single-line (truncated) small labels, so the list can be
+            // virtualised: a large file has hundreds of symbols and the outline
+            // shows about ten of them at a time.
+            let row_height = ui.text_style_height(&egui::TextStyle::Small);
             egui::ScrollArea::vertical()
                 .id_salt("outline_scroll")
                 .max_height(200.0)
-                .show(ui, |ui| {
-                    for sym in symbols {
+                .show_rows(ui, row_height, symbols.len(), |ui, range| {
+                    for sym in &symbols[range] {
                         let indent = sym.depth as f32 * 12.0;
                         ui.horizontal(|ui| {
                             ui.add_space(indent);

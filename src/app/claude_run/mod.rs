@@ -36,6 +36,11 @@ struct ClaudeResult {
     metadata: Option<claude::ClaudeRunMetadata>,
 }
 
+/// How soon the UI repaints after a worker thread delivered new log output.
+/// Requests within this window coalesce, so heavy streaming costs at most
+/// ~10 repaints per second while a quiet run costs none.
+const LOG_WAKE: Duration = Duration::from_millis(100);
+
 /// A log message from a running Claude worker thread.
 struct LogUpdate {
     cue_id: i64,
@@ -197,6 +202,10 @@ impl DirigentApp {
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_thread = Arc::clone(&cancel);
         let provider_for_log = provider.clone();
+        // The worker wakes the UI itself (new output, and the final result),
+        // so the frame loop does not have to poll while a run is active.
+        let ui_ctx = Arc::clone(&self.egui_ctx);
+        let ui_ctx_for_log = Arc::clone(&ui_ctx);
 
         let join_handle = std::thread::spawn(move || {
             let on_log = move |text: &str| {
@@ -205,6 +214,9 @@ impl DirigentApp {
                     text: text.to_string(),
                     provider: provider_for_log.clone(),
                 });
+                if let Some(ctx) = ui_ctx_for_log.get() {
+                    ctx.request_repaint_after(LOG_WAKE);
+                }
             };
             let req = RunRequest {
                 provider,
@@ -218,6 +230,9 @@ impl DirigentApp {
             };
             let result = run_provider(&req, on_log, cancel_thread);
             let _ = claude_tx.send(result);
+            if let Some(ctx) = ui_ctx.get() {
+                ctx.request_repaint();
+            }
         });
 
         TaskHandle {

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
-use super::{CueAction, DirigentApp, FONT_SCALE_SUBHEADING, PendingPlay};
+use super::{CueAction, DirigentApp, FONT_SCALE_SUBHEADING, PendingPlay, SPACE_XS};
 use crate::db::{Cue, CueStatus};
 
 /// (text, file_path, line_number, line_number_end, attached_images)
@@ -400,6 +400,23 @@ impl DirigentApp {
             }
             self.render_section_bulk_actions(ui, status, section_cues, actions);
             for cue in section_cues {
+                // Cards scrolled out of view keep their last height instead of
+                // being laid out; cards the user is typing into always render
+                // so their text fields keep focus.
+                let keep_live = self.editing_cue.as_ref().is_some_and(|e| e.id == cue.id)
+                    || self.reply_inputs.contains_key(&cue.id)
+                    || self.tag_inputs.contains_key(&cue.id)
+                    || self.schedule_inputs.contains_key(&cue.id);
+                if !keep_live
+                    && let Some(height) = crate::diff_view::row_is_offscreen(
+                        ui,
+                        self.cue_card_heights.get(&cue.id).copied(),
+                    )
+                {
+                    ui.allocate_exact_size(egui::vec2(0.0, height), egui::Sense::hover());
+                    ui.add_space(SPACE_XS);
+                    continue;
+                }
                 self.render_cue_card(ui, cue, actions, status);
             }
             if status == CueStatus::Archived && filtered_archived_count > section_cues.len() {

@@ -2,6 +2,8 @@ mod agents_poll;
 mod ansi;
 mod async_op;
 mod background;
+#[cfg(test)]
+mod bench;
 mod change_set_analysis;
 mod claude_code_name;
 mod claude_run;
@@ -46,10 +48,25 @@ use std::time::{Duration, Instant, SystemTime};
 
 type LinesWithCuesCache = Option<(String, u64, Arc<HashMap<usize, bool>>)>;
 
+/// Result of a background VCS refresh after a file-system change: the project
+/// it was computed for, dirty files, commits ahead of the remote, and the
+/// per-file changed-line map for the code viewer gutter.
+pub(crate) struct GitRefresh {
+    /// Sequence number of the request that produced this result, so a slow
+    /// older refresh cannot overwrite a newer one.
+    seq: u64,
+    root: PathBuf,
+    dirty_files: HashMap<String, char>,
+    ahead_of_remote: usize,
+    diff_lines: HashMap<String, Arc<HashMap<usize, types::DiffLineKind>>>,
+    /// Worktree list, only gathered by the startup refresh (`git worktree
+    /// list` is a subprocess); explicit reloads stay synchronous.
+    worktrees: Option<Vec<git::WorktreeInfo>>,
+}
+
 // -- Timing constants --
 const FS_RESCAN_DEBOUNCE: Duration = Duration::from_secs(2);
 const LOG_SYNC_INTERVAL: Duration = Duration::from_secs(3);
-const REPAINT_FAST: Duration = Duration::from_millis(100);
 const REPAINT_SLOW: Duration = Duration::from_millis(500);
 const ELAPSED_REPAINT: Duration = Duration::from_secs(1);
 
@@ -266,8 +283,11 @@ pub struct DirigentApp {
 
     // Git state
     pub(super) git: GitState,
-    git_status_rx: mpsc::Receiver<(PathBuf, HashMap<String, char>, usize)>,
-    _git_status_tx: mpsc::Sender<(PathBuf, HashMap<String, char>, usize)>,
+    git_status_rx: mpsc::Receiver<GitRefresh>,
+    git_status_tx: mpsc::Sender<GitRefresh>,
+    /// Sequence numbers for background VCS refreshes: last spawned, last applied.
+    git_refresh_seq: std::cell::Cell<u64>,
+    git_refresh_applied: u64,
 
     /// Single source of truth for open dialogs: rendering, modal detection
     /// and Esc/backdrop dismissal all derive from this one registry.
@@ -341,6 +361,9 @@ pub struct DirigentApp {
 
     // Expanded activity logbooks (cue IDs with open logbook)
     logbook_expanded: HashSet<i64>,
+    /// Last rendered height of each cue card, so cards scrolled out of view
+    /// can reserve their space without being laid out.
+    cue_card_heights: HashMap<i64, f32>,
 
     // Cached activity logbook data (avoids DB queries every frame for expanded cues)
     activity_cache: HashMap<i64, (Vec<crate::db::ActivityEntry>, Vec<crate::db::AgentRunEntry>)>,
@@ -654,7 +677,9 @@ fn load_initial_project_state(
     let limit = 10_usize.max(ahead_of_remote);
     let (commit_history, commit_history_total) =
         initial_commit_history(project_root, settings, limit);
-    let worktrees = initial_worktrees(project_root, settings);
+    // Worktrees arrive with the first background VCS refresh (see
+    // `DirigentApp::new`); `git worktree list` is a subprocess.
+    let worktrees = Vec::new();
     InitialProjectState {
         file_tree,
         cues,
@@ -684,6 +709,9 @@ impl InitialProjectState {
     }
 }
 
+/// Branch info and the ahead-of-remote count for the first frame. The dirty
+/// file set is left empty: it is filled by the background refresh spawned at
+/// the end of `DirigentApp::new`, so startup does not wait for `git status`.
 fn initial_vcs_state(
     project_root: &Path,
     settings: &Settings,
@@ -693,13 +721,13 @@ fn initial_vcs_state(
             let jj_path = &settings.jj_cli_path;
             (
                 jj::jj_read_info(project_root, jj_path),
-                jj::jj_get_dirty_files(project_root, jj_path),
+                HashMap::new(),
                 jj::jj_get_ahead_of_remote(project_root, jj_path),
             )
         }
         VcsBackend::Git => (
             git::read_git_info(project_root),
-            git::get_dirty_files(project_root),
+            HashMap::new(),
             git::get_ahead_of_remote(project_root),
         ),
     }
@@ -722,15 +750,6 @@ fn initial_commit_history(
             git::read_commit_history(project_root, limit),
             git::count_commits(project_root),
         ),
-    }
-}
-
-fn initial_worktrees(project_root: &Path, settings: &Settings) -> Vec<git::WorktreeInfo> {
-    match settings.vcs_backend {
-        VcsBackend::Jj => {
-            jj::jj_list_workspaces(project_root, &settings.jj_cli_path).unwrap_or_default()
-        }
-        VcsBackend::Git => git::list_worktrees(project_root).unwrap_or_default(),
     }
 }
 
@@ -837,15 +856,10 @@ impl DirigentApp {
             lsp_manager.log(e);
         }
 
-        let initial_diff_lines = if skip_scan {
-            HashMap::new()
-        } else {
-            vcs_dispatch::compute_diff_lines(
-                &settings.vcs_backend,
-                &settings.jj_cli_path,
-                &project_root,
-            )
-        };
+        // Dirty files and changed-line markers arrive from the first
+        // background VCS refresh (spawned below) instead of blocking the
+        // first frame on `git status` plus a `git diff` subprocess.
+        let initial_diff_lines = HashMap::new();
 
         let mut app = DirigentApp {
             project_root,
@@ -878,8 +892,10 @@ impl DirigentApp {
             confirm_delete_archived: false,
             claude: ClaudeRunState::new(),
             diff_review: None,
-            _git_status_tx: git_status_tx,
+            git_status_tx,
             git_status_rx,
+            git_refresh_seq: std::cell::Cell::new(0),
+            git_refresh_applied: 0,
             git: GitState {
                 info: git_info,
                 diff_lines: initial_diff_lines,
@@ -1001,6 +1017,7 @@ impl DirigentApp {
             cue_move_flash: HashMap::new(),
             cue_text_expanded: HashSet::new(),
             logbook_expanded: HashSet::new(),
+            cue_card_heights: HashMap::new(),
             activity_cache: HashMap::new(),
             agent_output_expanded: HashSet::new(),
             show_agent_runs_for_cue: None,
@@ -1109,6 +1126,7 @@ impl DirigentApp {
         }
         if !skip_scan {
             app.maybe_detect_pr();
+            app.spawn_git_refresh(true);
         }
         #[cfg(target_os = "macos")]
         update_macos_dock_icon(&app.settings.custom_dock_icon_path, &app.project_root);
@@ -1291,6 +1309,7 @@ impl DirigentApp {
         self.cue_warnings.retain(|id, _| live_ids.contains(id));
         self.cue_text_expanded.retain(|id| live_ids.contains(id));
         self.logbook_expanded.retain(|id| live_ids.contains(id));
+        self.cue_card_heights.retain(|id, _| live_ids.contains(id));
         self.agent_output_expanded
             .retain(|(cue_id, _)| live_ids.contains(cue_id));
         self.activity_cache.retain(|id, _| {

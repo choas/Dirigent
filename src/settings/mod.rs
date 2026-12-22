@@ -14,6 +14,8 @@ pub(crate) use app_settings::{
 };
 pub(crate) use commands::{CueCommand, default_commands};
 pub(crate) use home_guard::sync_home_guard_hook;
+#[cfg(test)]
+pub(crate) use io::clear_resolve_cache;
 pub(crate) use io::{
     PendingTrust, load_settings, resolve_in_path, save_settings, settings_file_fingerprint,
 };

@@ -462,6 +462,20 @@ struct DiffRowContext<'a> {
     query_lower: &'a str,
     colors: &'a SemanticColors,
     dc: &'a DiffColors,
+    /// Height of one rendered inline row, learned from the first row that is
+    /// laid out. Rows outside the visible clip rect then only reserve this
+    /// height instead of laying out their labels (see [`row_is_offscreen`]).
+    row_height: &'a std::cell::Cell<Option<f32>>,
+}
+
+/// Whether the next row would be entirely outside the visible part of the
+/// scroll area (with one row of margin), so it can be skipped. Returns the
+/// row height to reserve in that case.
+pub(crate) fn row_is_offscreen(ui: &egui::Ui, row_height: Option<f32>) -> Option<f32> {
+    let height = row_height?;
+    let top = ui.next_widget_position().y;
+    let clip = ui.clip_rect();
+    (top + height < clip.top() - height || top > clip.bottom() + height).then_some(height)
 }
 
 /// Determine prefix, text color, and background color for a diff line kind.
@@ -506,6 +520,7 @@ fn render_inline_file_hunks(
     budget: &mut usize,
 ) -> bool {
     let dc = DiffColors::from_semantic(colors);
+    let row_height = std::cell::Cell::new(None);
 
     for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
         let ctx = DiffRowContext {
@@ -515,6 +530,7 @@ fn render_inline_file_hunks(
             query_lower: search.as_ref().map(|s| s.query_lower).unwrap_or(""),
             colors,
             dc: &dc,
+            row_height: &row_height,
         };
         for (line_idx, line) in hunk.lines.iter().enumerate() {
             if *budget == 0 {
@@ -549,6 +565,15 @@ fn render_inline_line(
         !ctx.query_lower.is_empty() && line.content.to_lowercase().contains(ctx.query_lower);
     let is_current = ctx.current_match == Some((ctx.file_idx, ctx.hunk_idx, line_idx));
 
+    // Off-screen rows only reserve their height: laying out two labels per
+    // line for a multi-thousand-line diff on every frame is what made
+    // scrolling a review expensive. The current search match always renders
+    // so `scroll_to_me` can reach it.
+    if !is_current && let Some(height) = row_is_offscreen(ui, ctx.row_height.get()) {
+        ui.allocate_exact_size(egui::vec2(0.0, height), egui::Sense::hover());
+        return;
+    }
+
     let display = display_line(&line.content);
     let response = ui.horizontal(|ui| {
         ui.label(
@@ -566,6 +591,8 @@ fn render_inline_line(
             );
         }
     });
+
+    ctx.row_height.set(Some(response.response.rect.height()));
 
     if is_current {
         response.response.scroll_to_me(Some(egui::Align::Center));
@@ -681,6 +708,8 @@ fn render_sbs_file_hunks(
             return true;
         }
         let mut hit_limit = false;
+        // Side-by-side rows live in a Grid and are not culled (yet).
+        let no_culling = std::cell::Cell::new(None);
         egui::Grid::new(format!(
             "sbs_{}_{}_{}",
             file.new_path, hunk_idx, hunk.new_start
@@ -696,6 +725,7 @@ fn render_sbs_file_hunks(
                 query_lower: sbs_ctx.search.as_ref().map(|s| s.query_lower).unwrap_or(""),
                 colors: sbs_ctx.colors,
                 dc: sbs_ctx.dc,
+                row_height: &no_culling,
             };
 
             for (left_idx, right_idx) in &hunk.sbs_pairs {
