@@ -21,3 +21,4 @@ openspec
 
 # Strata diff UI incremental cache (scripts/strata.sh --cache)
 .strata/
+.ai-output/
